@@ -1,16 +1,21 @@
-# IceeBoot Backend
+# IceeBoot backend developer guide
 
-[简体中文](README.md) | **English**
+[简体中文](README.md) · **English**
 
-IceeBoot is an application framework built with Java 21, Spring Boot 3.5, and Vue 3. The backend handles accounts, menus, API permissions, AgentScope agents, Activiti approval workflows, payments, and notifications. This guide takes you from signing in locally to adding a protected page and publishing an agent that can run scripts in a cloud sandbox.
+IceeBoot serves the admin console with Java 21, Spring Boot 3.5.5 and MyBatis-Plus. MySQL stores accounts, permissions, approval versions and run history. Redis supports sign-in and caching. AgentScope Java assembles models, tools and sandboxes, while Quartz handles scheduled work.
 
-[Set up the database](#database-setup) · [Start the service and sign in](#first-login) · [Add a menu with AI](#ai-menu) · [Connect an E2B sandbox](#e2b-setup) · [Publish and call an agent](#agent-release) · [Development and troubleshooting](#development)
+| Goal | Start here |
+| --- | --- |
+| Sign in to a fresh installation | [Create the database](#database-setup) → [Configure Redis and start the service](#first-login) |
+| Add a protected page and API | [AI-assisted menu setup](#ai-menu) → [Code layout and verification](#development) |
+| Run a script-enabled agent | [Connect a sandbox](#e2b-setup) → [Publish and invoke](#agent-release) → [Track runs](#operations) |
+| Build approvals, payments or notifications | [Business modules](#modules) |
 
-The admin console screenshots show the standalone frontend demo in Chinese. The English captions describe the same forms you will see in the live console. To verify database writes, role permissions, or a cloud sandbox connection, point the frontend at your own backend. See the [frontend guide](https://github.com/perfectNB/IceeBoot-frontend-vue/blob/master/README.en.md).
+Console screenshots use the frontend's local demo data. The database example uses an isolated development database. You can explore the UI before configuring external services. [Project handbook, Chinese](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/README.md) · [Frontend guide](https://github.com/perfectNB/IceeBoot-frontend-vue/blob/master/README.en.md)
 
 <a id="database-setup"></a>
 
-## 1. Set up MySQL and Redis
+## Create a dedicated development database
 
 You need JDK 21, Maven, MySQL 8, and Redis 6.2 or later. These examples assume the backend and database run on your machine. Connect to MySQL with an account that can create databases and users. Choose a local password for the application account and run the following SQL.
 
@@ -37,7 +42,7 @@ Test Redis from the environment that will run the Java process. For a local inst
 
 <a id="first-login"></a>
 
-## 2. Start the backend and sign in
+## Start the service and verify sign-in
 
 `APP_PROFILE` selects the Spring profile. The default is `test`. See [application.yml](src/main/resources/application.yml) and the [test](src/main/resources/application-test.yml), [dev](src/main/resources/application-dev.yml), and [prod](src/main/resources/application-prod.yml) settings.
 
@@ -101,7 +106,7 @@ Confirm one row was updated. Sign in with `admin` and the password you entered. 
 
 <a id="ai-menu"></a>
 
-## 3. Add a protected menu with an AI coding assistant
+## Add a role-protected business page with an AI assistant
 
 The following example adds an **Inspection Records** page under **System Management**. Open both repositories in the same coding workspace and give the assistant this prompt. A page, list endpoint, and versioned migration allow the same feature to be deployed to another environment.
 
@@ -148,69 +153,67 @@ Use the three console screens below to review the result. The screenshots use th
 
 <a id="e2b-setup"></a>
 
-## 4. Connect E2B and register a sandbox template
+## Connect a sandbox and register a template
 
-Basic conversations and HTTP tools can run without a sandbox. For shell commands, Python, or scripts packaged in skills, prepare a cloud template, configure the backend connection, register the template in IceeBoot, and bind it to an agent.
+**Version check.** Provider selection requires a backend containing migration V036 and a frontend with the provider selector. Earlier releases use the Alibaba Cloud E2B connection.
 
-**Prepare a template on Alibaba Cloud.** Use an existing E2B-compatible template or build a custom one with the required runtime and dependencies. Once it is ready, copy the template ID or name accepted by the cloud service. Get the API endpoint and sandbox domain for the same region. See the [Alibaba Cloud E2B SDK connection parameters](https://help.aliyun.com/zh/functioncompute/e2b-sdk-integration-parameter-description) and [custom image template guide](https://help.aliyun.com/zh/functioncompute/build-a-custom-image-template).
+Script tools execute commands in a remote workspace. Publish an image or template with the required dependencies on the provider first. Configure the matching connection in the backend process, restart it, and register the provider's template ID in **Sandbox templates**.
 
-**Configure the Java process.** Add these variables to its environment.
+| Provider selection | API endpoint (include https://) | Sandbox domain (hostname only) | Credential |
+| --- | --- | --- | --- |
+| Alibaba Cloud E2B | `ALIYUN_E2B_API_BASE_URL` | `ALIYUN_E2B_DOMAIN` | `ALIYUN_E2B_API_KEY` |
+| E2B-compatible service | `E2B_COMPATIBLE_API_BASE_URL` | `E2B_COMPATIBLE_DOMAIN` | `E2B_COMPATIBLE_API_KEY` |
 
-```bash
-export ALIYUN_E2B_API_KEY='<sandbox-api-key-for-your-region>'
-export ALIYUN_E2B_API_BASE_URL='<cloud-api-endpoint-including-https://>'
-export ALIYUN_E2B_DOMAIN='<sandbox-domain-without-scheme-or-path>'
-```
+Give the record a local code such as `report_python`, select the provider and enter its template ID. The lifetime accepts 60–3600 seconds and defaults to 600. Both connections can be used in one deployment. Migration V036 assigns Alibaba Cloud E2B to existing templates.
 
-Alibaba Cloud calls the API endpoint `E2B_API_URL`. IceeBoot reads it from `ALIYUN_E2B_API_BASE_URL`. The backend binds all three settings under `iceeboot.agent.e2b`. **Restart the backend** after changing them.
+![Provider, template ID and timeout in the sandbox editor](docs/screenshots/sandbox-template.png)
 
-![Cloud sandbox API key, endpoint, and domain mapped to IceeBoot environment variables](docs/screenshots/sandbox-provider-en.png)
-
-**Register the cloud template in the console.** Sign in as a super administrator. Under **Agent Console → Sandbox Templates**, choose the action to create a template. IceeBoot saves the configuration that agents can select. The cloud provider builds and publishes the image.
-
-![Sandbox Templates list with an existing template and the create action](docs/screenshots/sandbox-list.png)
-
-| Field | Value |
-| --- | --- |
-| Name / unique code | For example, `Python analytics` and `python_workspace`. IceeBoot uses these to identify the local configuration. |
-| Alibaba Cloud E2B template ID / name | Enter the **cloud template ID or name** from the previous step. This identifies the runtime image in your provider account. |
-| Sandbox lifetime | Set a duration from 60 to 3600 seconds. The form defaults to 600 seconds. |
-| Enabled | Enable the template and save it to make it available in the agent settings. |
-
-![Sandbox template form with separate fields for the IceeBoot code, cloud template ID, and lifetime](docs/screenshots/sandbox-template.png)
+To support another protocol, implement `AgentSandboxProvider` and use the provider code as its Spring bean name. Preflight and execution resolve the same registered provider. Native OpenSandbox support requires an additional adapter. [Provider interface and implementations](src/main/java/com/iceeboot/framework/service/agent) · [Example image](deploy/e2b)
 
 <a id="agent-release"></a>
 
-## 5. Bind a sandbox, publish the agent, and call it
+## From a model connection to the first run
 
-1. Under **Agent Console → Model Connections**, create and enable a connection. Enter the provider, supported protocol, model identifier, provider base URL, and API key. The backend uses the encryption key from step 2 to store sensitive settings.
+1. In **Model connections**, enter the vendor, protocol, actual model ID and API key. Enable and test the connection. A live test sends a model request.
+2. Create an agent with a unique code, instructions and a model. Attach the skills, HTTP or script tools, allowed MCP tools, knowledge retrieval connections or child agents the task needs. For scripts, enable the sandbox in basic settings and choose a template.
+3. Save the draft and run the skills and environment preflight. A live sandbox preflight creates a temporary instance and may incur provider charges. Publish, open a new session, and confirm the release version in the run record.
 
-   ![Model connection editor with provider, protocol, model, and base URL fields](docs/screenshots/model-connection.png)
+![Model connection form](docs/screenshots/model-connection.png)
 
-2. Open **Agents** and create or configure an agent. Enter its name, unique code, and prompt, then select the model connection. This example uses the code `assistant`. For scripts, open **Basic Information**, enable **E2B Sandbox**, and select the template you registered. Attach any required skills or tools. Set any variables your scripts need under the agent's **Environment Variables** section.
+![Select a sandbox template in agent settings](docs/screenshots/agent-sandbox.png)
 
-   ![E2B sandbox enabled in the agent's basic settings with a registered template selected](docs/screenshots/agent-sandbox.png)
-
-3. Select **Save Draft** and then **Skill and Environment Preflight**. The preflight reads the latest saved draft. With a live backend and sandbox enabled, it creates and releases a cloud sandbox to check the working directory and recognized dependencies. Provider charges may apply. If a dependency is missing, update the cloud template, register or bind the updated template, and repeat the check. Verify your business scripts and model calls in an actual run.
-
-   The demo screenshot shows a successful model connection check. Use the live preflight report to verify sandbox startup, the working directory, and dependencies.
-
-   ![Mock preflight result showing a successful demo model connection check](docs/screenshots/agent-preflight.png)
-
-4. Select **Save and Publish**. A release captures the model and resource configuration at publication time. After changing a template or model, republish each agent that uses it. Open **Start Chat**, send a simple request, and use **Execution Records** to check its result and run ID.
-
-![Agent list showing configuration, chat actions, and the published version](docs/screenshots/agents.png)
-
-To call an agent from a business application, supply an access token for an authorized `superAdmin` account via the calling process's `ACCESS_TOKEN` environment variable. Replace `assistant` in the URL with the **published agent's code**.
+Use an authorized super-admin access token. Replace `assistant` with the published agent code. Read `result.output` for the answer and use `result.runId` to trace model calls, tools and child runs.
 
 ```bash
 curl -sS -X POST 'http://localhost:9000/iceeboot/api/v1/agent-console/agents/by-code/assistant/invoke' \
-  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-  -H 'Content-Type: application/json' \
-  -d '{"input":"Describe your role in one sentence."}'
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  -d '{"input":"Summarize your responsibilities."}'
 ```
 
-On success, the JSON response contains `code: 200`, the answer in `result.output`, and the execution record ID in `result.runId`. To test script execution, send a task that requires an attached script, then inspect the tool steps for that run. See [sessions and attachments](docs/agent-workbench.md), [streaming](docs/agent-streaming.md), [scheduled runs](docs/agent-schedules.md), and [long-term memory](docs/agent-memory.md).
+<a id="operations"></a>
+
+## Sessions, memory and operations
+
+| Feature | Behavior and evidence to inspect |
+| --- | --- |
+| Sessions, files and streaming | History is scoped to agent, user and session. Upload a test file, run a skill and download the result to validate delivery. [Workbench and attachments](docs/agent-workbench.md) · [Streaming events](docs/agent-streaming.md) |
+| Long-term memory | Private profiles belong to a user-agent pair. Shared agent experience requires review. The separate general-profile screen manages common fields, with values stored per user and field-level sharing grants. [Memory policies](docs/agent-memory.md) |
+| Schedules | Run once, daily, weekly or on a Quartz cron schedule. Each trigger opens a fresh session on the latest release. Inspect trigger history for skipped runs and follow a run ID for execution details. [Scheduling rules](docs/agent-schedules.md) |
+| Quotas and cost | Daily request counts, per-run budgets and concurrency limits are distinct. The usage view shows tokens and estimates cost when connection-specific pricing is configured. [Limits, cancellation and key rotation](docs/agent-maintenance-20261111.md) |
+| Skill import | Preview an archive or a public GitHub repository, check codes and resources, then confirm the import. [Import format and limits](docs/skill-import.md) |
+
+![Agent schedule management](docs/screenshots/schedules.png)
+
+<a id="modules"></a>
+
+## Business modules
+
+- **Approvals.** Design fields, branches, applicant roles and reviewers. Publish a template and submit it from the launch page. Applicants track rounds and history in their applications. Reviewers act on their own inbox. The service checks roles, release versions and revisions. [Workflow services](src/main/java/com/iceeboot/framework/service/workflow)
+- **Payments.** YunGouOS, WeChat Native and Alipay support QR payments. Trace the merchant order number through callback verification and entitlement delivery. Enable the official channels in deployment configuration. [Channel setup](docs/payment-channels.md)
+- **Files and notifications.** Configure OSS credentials and buckets before uploading. Select an active email or SMS channel and keep the provider's message ID to check delivery. [Storage](src/main/java/com/iceeboot/framework/controller/oss) · [Email](src/main/java/com/iceeboot/framework/controller/email) · [SMS](src/main/java/com/iceeboot/framework/controller/sms)
+- **Monitoring.** System tasks schedule deployed Java jobs. Use the Redis view to inspect keys and TTLs and the log view to correlate requests with failures.
+
+![A released expense template visible to the applicant](docs/screenshots/launch.png)
 
 <a id="development"></a>
 

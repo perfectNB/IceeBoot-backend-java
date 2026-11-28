@@ -1,15 +1,20 @@
-# IceeBoot 后端
+# IceeBoot 后端开发指南
 
-**简体中文** | [English](README.en.md)
+**简体中文** · [English](README.en.md)
 
-IceeBoot 是一套 Java 21、Spring Boot 3.5 和 Vue 3 的应用开发框架。后端提供账号、菜单、接口权限、AgentScope 智能体、Activiti 审批、支付和通知。第一次使用，建议先在本机登录管理台，再添加一个业务菜单，最后为需要执行脚本的智能体接入云沙箱。
+IceeBoot 用 Java 21、Spring Boot 3.5.5 和 MyBatis-Plus 提供管理台 API。MySQL 保存用户、角色、权限、审批版本和运行记录；Redis 参与登录和缓存。AgentScope Java 负责装配模型、工具和沙箱，Quartz 驱动定时任务。
 
-[初始化数据库](#database-setup) · [启动与登录](#first-login) · [让 AI 配置菜单](#ai-menu) · [接入 E2B 沙箱](#e2b-setup) · [发布和调用智能体](#agent-release) · [开发与排错](#development)
+| 目标 | 阅读顺序 |
+| --- | --- |
+| 从空库启动并登录 | [初始化 MySQL](#database-setup) → [连接 Redis、启动服务](#first-login) |
+| 增加业务页面和接口 | [AI 配置菜单与角色授权](#ai-menu) → [代码分层与验证](#development) |
+| 运行带脚本的智能体 | [沙箱供应商与模板](#e2b-setup) → [发布和调用](#agent-release) → [运行维护](#operations) |
+| 接入审批、支付或通知 | [业务模块与源码入口](#modules) |
 
-前端管理台可以独立运行 Mock 演示。本文中的管理台截图来自演示环境，配置表单与真实后台使用同一套前端组件。要验证数据库写入、角色授权和云沙箱连通性，请按下文连接自己的 Java 服务。[配套前端指南](https://github.com/perfectNB/IceeBoot-frontend-vue/blob/master/README.md)
+管理台截图使用前端 Mock 演示数据。数据库初始化图来自隔离开发库。可以先启动前端演示，再决定要接入哪些外部服务。[项目使用手册](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/README.md) · [前端指南](https://github.com/perfectNB/IceeBoot-frontend-vue/blob/master/README.md)
 
 <a id="database-setup"></a>
-## 1. 准备 MySQL 和 Redis
+## 建立专用开发库
 
 准备 JDK 21、Maven、MySQL 8、Redis 6.2 或更高版本。示例假设应用与数据库均在本机。在后端仓库根目录操作，先用有建库权限的 MySQL 账号执行：
 
@@ -35,7 +40,7 @@ mysql -h 127.0.0.1 -u iceeboot_app -p iceeboot_dev -e \
 确保 Redis 可以从**运行后端的环境**连接。无密码的本地实例可执行 `redis-cli -h 127.0.0.1 -p 6379 PING`，预期返回 `PONG`。使用密码或 ACL 的实例可用 `redis-cli --user <用户名> --askpass PING`。Docker 中的 `127.0.0.1` 指向当前容器，使用 Compose 时填写实际服务名和容器端口。
 
 <a id="first-login"></a>
-## 2. 配好环境，启动并第一次登录
+## 启动服务并验证身份
 
 [application.yml](src/main/resources/application.yml) 通过 `APP_PROFILE` 选择 [test](src/main/resources/application-test.yml)、[dev](src/main/resources/application-dev.yml) 或 [prod](src/main/resources/application-prod.yml)，默认使用 `test`。下面的变量放进启动终端，或者放进 IDEA 的运行配置 → **环境变量**。先把示例密码和密钥替换成自己的值。
 
@@ -96,7 +101,7 @@ WHERE username='admin' AND del_flag=0 AND status='active';
 </details>
 
 <a id="ai-menu"></a>
-## 3. 让 AI 添加一个带权限的业务菜单
+## 用 AI 交付一个可授权的业务页面
 
 以在「系统管理」下新增「巡检记录」为例。把前后端两个仓库加入同一个 AI 编程工作区，复制下面这段需求。这个示例要同时交付页面、后端列表接口和数据库迁移，因此在另一套环境部署时，同一份菜单也能随版本到位。
 
@@ -132,69 +137,68 @@ WHERE username='admin' AND del_flag=0 AND status='active';
 **验收。** 检查新脚本位于 [db/agent](src/main/resources/db/agent)，并已加入 [迁移清单](src/main/java/com/iceeboot/framework/service/database/MigrationCatalog.java) 的对应清单。新增受保护接口还要更新 [接口权限目录](src/test/resources/rbac/permission-catalog.json)。在开发库启动服务后核对版本记录，重新登录管理员账号，从菜单打开页面并加载数据。再用未授权账号直接请求同一接口，验证业务响应拒绝访问。按钮变灰或菜单隐藏只能验证前端展示。[项目权限约定](docs/framework-permissions-20261111.md)
 
 <a id="e2b-setup"></a>
-## 4. 接入云沙箱并登记模板
 
-普通对话或 HTTP 工具可以先跳过此节。执行 Shell、Python 或技能里的脚本时，按「云端模板 → 后端连接 → 控制台登记 → 智能体绑定」的顺序配置。
+## 连接沙箱并登记模板
 
-**在阿里云准备模板。** 使用已有的 E2B 兼容模板，或构建包含所需运行时和依赖的自定义模板，等待云端模板就绪。记下云端返回的模板 ID 或可用于创建沙箱的名称，以及同一地域的 API 入口和沙箱域名。[阿里云 E2B SDK 接入参数](https://help.aliyun.com/zh/functioncompute/e2b-sdk-integration-parameter-description) · [构建自定义镜像模板](https://help.aliyun.com/zh/functioncompute/build-a-custom-image-template)
+**版本要求**：按模板选择供应商需要后端包含 V036 迁移、前端包含供应商选择框。较早版本使用阿里云 E2B 连接。
 
-**给 Java 服务配置连接。** 在运行后端的同一环境中追加：
+脚本工具需要可执行命令的远端环境。先在供应商侧发布带所需依赖的模板，记下模板 ID。在后端进程配置对应的三项变量并重启，然后从「沙箱模板」登记这套配置。
 
-```bash
-export ALIYUN_E2B_API_KEY='<本地域沙箱平台的 API Key>'
-export ALIYUN_E2B_API_BASE_URL='<云端 API 入口，含 https://>'
-export ALIYUN_E2B_DOMAIN='<沙箱域名，不含 https:// 或路径>'
-```
+| 控制台选择 | API 地址（含 https://） | 沙箱域名（只填主机名） | 访问密钥 |
+| --- | --- | --- | --- |
+| 阿里云 E2B | `ALIYUN_E2B_API_BASE_URL` | `ALIYUN_E2B_DOMAIN` | `ALIYUN_E2B_API_KEY` |
+| E2B 兼容服务 | `E2B_COMPATIBLE_API_BASE_URL` | `E2B_COMPATIBLE_DOMAIN` | `E2B_COMPATIBLE_API_KEY` |
 
-阿里云接入示例中的 `E2B_API_URL` 对应本项目的 `ALIYUN_E2B_API_BASE_URL`。三个变量在 `iceeboot.agent.e2b` 下绑定。保存后**重启后端**，让进程读取最新环境。
+为模板填写本地唯一编码，例如 `report_python`，选择供应商，再填写该供应商的模板 ID 和存活时间（60–3600 秒，默认 600）。同一实例可同时使用两套独立连接。历史模板沿用阿里云 E2B，更新已有部署时由 V036 补齐供应商字段。
 
-![后端 E2B 配置中 API Key、API 地址、域名与环境变量的对应关系](docs/screenshots/sandbox-provider.png)
+![选择沙箱供应商并登记模板](docs/screenshots/sandbox-template.png)
 
-**在控制台登记云端模板。** 用超级管理员打开「智能体控制台 → 沙箱模板」，点击新增。这里保存的是可供智能体选择的配置记录；镜像的构建和发布在云端完成。
-
-![在智能体控制台的沙箱模板列表查看模板并打开新增入口](docs/screenshots/sandbox-list.png)
-
-| 表单字段 | 填写示例或要求 |
-| --- | --- |
-| 名称 / 唯一编码 | 如「Python 分析环境」和 `python_workspace`，供 IceeBoot 管理台查找与区分资源。 |
-| 阿里云 E2B 模板 ID / 名称 | 填上一步得到的**云端模板 ID 或名称**。与表单里的本地唯一编码是两个不同的字段。 |
-| 沙箱存活时间 | 单位秒，可选 60～3600，界面默认 600。按任务所需时间选择。 |
-| 启用 | 启用后保存，回到智能体配置时才能在模板列表中选择。 |
-
-![模板表单中分别填写本地唯一编码、云端模板 ID 和存活时间](docs/screenshots/sandbox-template.png)
+新协议通过实现 `AgentSandboxProvider` 并以供应商编码注册 Spring Bean 接入。执行和预检使用同一注册表。OpenSandbox 原生协议目前需要新增适配器。[接口与供应商实现](src/main/java/com/iceeboot/framework/service/agent) · [镜像示例](deploy/e2b) · [完整配置步骤](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/doc/ai/sandbox.md)
 
 <a id="agent-release"></a>
-## 5. 把沙箱绑定到智能体，发布并调用
 
-1. 在「智能体控制台 → 模型连接」新建并启用连接。填写供应商、支持的协议、模型标识、服务商的 Base URL 和 API Key。后端用第 2 步的加密密钥存储敏感配置。
+## 从模型连接到第一次运行
 
-   ![模型连接编辑器中选择供应商、协议与模型，配置 Base URL](docs/screenshots/model-connection.png)
+1. 在「模型连接」登记供应商、协议、实际模型标识和 API Key。启用并测试；真实模式会调用模型。
+2. 创建智能体，设置名称、唯一编码、提示词和模型。按任务挂载 Skill、HTTP 或脚本工具、MCP 工具白名单、知识库检索连接和子智能体。脚本任务还需要在基础信息启用沙箱并选模板。
+3. 保存草稿后做「技能与环境预检」。启用沙箱的真实预检会临时创建实例并可能计费。发布后开启新会话，确认执行记录指向新版本。
 
-2. 进入「智能体」，新建或配置一个智能体。填写名称、唯一编码、提示词并选择运行模型。示例使用编码 `assistant`。需要运行脚本时，在「基础信息」开启 **E2B 沙箱**，选中登记的模板；在「技能」或「工具」挂载所需能力。脚本用到的变量放在该智能体的「环境变量」分区。
+![模型连接表单](docs/screenshots/model-connection.png)
 
-   ![在智能体基础信息中开启 E2B 沙箱并选择此前登记的模板](docs/screenshots/agent-sandbox.png)
+![绑定执行环境](docs/screenshots/agent-sandbox.png)
 
-3. 点击「保存草稿」，再点「技能与环境预检」。预检读取最近保存的草稿，会创建并释放一个真实云沙箱，检查工作目录和可识别的依赖。预检可能产生云资源费用；缺包时调整云端模板，重新登记或绑定后再检查。业务脚本和模型调用在实际运行时验证。
-
-   下图为 Mock 演示，只显示模型连接检查通过。实际沙箱启动、工作目录与依赖的结果以连接后端后的预检报告为准。
-
-   ![预检结果中查看演示模型连接检查](docs/screenshots/agent-preflight.png)
-
-4. 点击「保存并发布」。发布版本固定当时的模型和资源配置。修改模板或模型后，需要为使用它的智能体重新发布。用「开始对话」发送一条简单请求，在「执行记录」里核对结果和运行 ID。
-
-
-![智能体列表中的配置、对话与已发布版本](docs/screenshots/agents.png)
-
-业务系统可使用当前有权限的 `superAdmin` 账号的访问令牌，按**已发布智能体编码**调用。把 `ACCESS_TOKEN` 放入调用进程环境，替换 URL 中的 `assistant`：
+使用有调用权限的超级管理员令牌，替换下面的已发布编码 `assistant`。响应中的 `result.output` 是回答，`result.runId` 可定位模型轮次、工具和子运行。
 
 ```bash
 curl -sS -X POST 'http://localhost:9000/iceeboot/api/v1/agent-console/agents/by-code/assistant/invoke' \
-  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-  -H 'Content-Type: application/json' \
-  -d '{"input":"请用一句话介绍你的职责"}'
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  -d '{"input":"Summarize your responsibilities."}'
 ```
 
-成功时，HTTP JSON 响应的 `code` 为 200，`result.output` 是回答，`result.runId` 可用于对照执行记录。测试脚本执行时，换成需要调用已挂载脚本的任务，并从该次运行记录检查具体工具步骤。[会话与附件](docs/agent-workbench.md) · [流式调用](docs/agent-streaming.md) · [定时任务](docs/agent-schedules.md) · [长期记忆](docs/agent-memory.md)
+<a id="operations"></a>
+
+## 会话、记忆与运行维护
+
+| 功能 | 运行语义与定位入口 |
+| --- | --- |
+| 会话、文件和流式输出 | 历史记录按智能体、用户、会话隔离。上传测试文件、运行技能、下载产物，验证整个交付过程。[工作台与附件](docs/agent-workbench.md) · [流式事件](docs/agent-streaming.md) |
+| 长期记忆 | 专属画像归属一个用户和智能体；公共经验需审核。独立「通用画像」菜单维护跨智能体字段，每个用户独立存值，读取受共享授权限制。[策略与忘记](docs/agent-memory.md) |
+| 定时运行 | 单次、每天、每周或 Quartz Cron。每次用最新发布版本创建独立会话；暂停影响后续触发。跳过和失败原因在触发历史，已开始的调用可按 runId 追踪。[调度规则](docs/agent-schedules.md) |
+| 配额和费用 | 区分用户每日请求数、单轮预算和并发上限。在用量概览看 Token，按模型连接配置价格后可估算费用。[额度、取消与密钥轮换](docs/agent-maintenance-20261111.md) |
+| Skill 导入 | 从归档或公开 GitHub 仓库预览技能，检查编码和资源后确认导入。[格式与限制](docs/skill-import.md) |
+
+![定时任务入口](docs/screenshots/schedules.png)
+
+<a id="modules"></a>
+
+## 业务模块
+
+- **审批。** 在「流程设计」定义字段、分支、发起范围和审批角色，发布后从「发起审批」提交。「我的申请」查轮次和轨迹，「我的审批」办理待办。服务端校验角色、流程版本与并发修订号。[工作流服务](src/main/java/com/iceeboot/framework/service/workflow)
+- **支付。** 支持 YunGouOS、微信 Native 与支付宝当面付。按商户订单号分别核对收款、回调验签与权益发放结果。官方渠道在部署配置中启用。[配置与回调](docs/payment-channels.md)
+- **文件与通知。** OSS 凭据、存储桶和文件操作分别管理。邮件与短信选择厂商和有效凭据发送，保留消息 ID 作状态查询。[对象存储](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/doc/file/oss.md) · [邮件](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/doc/notification/email.md) · [短信](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/doc/notification/sms.md)
+- **系统监控。** 任务管理调度已部署的 Java Job，Redis 管理按键和 TTL 检查缓存，日志可按请求时间和标识排查。[运维手册](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/doc/guide/operations.md)
+
+![按当前角色展示的已发布报销模板](docs/screenshots/launch.png)
 
 <a id="development"></a>
 ## 继续开发与排错
