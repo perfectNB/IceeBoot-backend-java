@@ -1,8 +1,8 @@
-package ${basePackage}.dto.update;
+package ${basePackage}.dto.update.${packageName};
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 
 /**
  * ${entityName}更新数据传输对象
@@ -13,6 +13,9 @@ import jakarta.validation.constraints.NotBlank;
 @Data
 @Schema(description = "${entityName}更新数据传输对象")
 public class ${entityName}UpdateDTO {
+
+    @NotNull(message = "ID不能为空")
+    private Long id;
 
     // TODO: 添加具体字段
     // 示例字段：

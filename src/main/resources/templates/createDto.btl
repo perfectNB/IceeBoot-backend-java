@@ -1,4 +1,4 @@
-package ${basePackage}.dto.create;
+package ${basePackage}.dto.create.${packageName};
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;

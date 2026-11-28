@@ -2,8 +2,8 @@ package ${basePackage}.service.${packageName};
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import ${basePackage}.entity.${packageName}.${entityName}DO;
-import ${basePackage}.dto.create.${entityName}DTO;
-import ${basePackage}.dto.update.${entityName}UpdateDTO;
+import ${basePackage}.dto.create.${packageName}.${entityName}DTO;
+import ${basePackage}.dto.update.${packageName}.${entityName}UpdateDTO;
 import ${basePackage}.vo.${packageName}.${entityName}VO;
 import ${basePackage}.query.${packageName}.${entityName}Query;
 import com.iceeboot.common.core.domain.PageResult;
@@ -30,7 +30,7 @@ public interface I${entityName}Service extends IService<${entityName}DO> {
      * @param ${lowerEntityName}DTO ${entityName}信息
      * @return ${entityName}信息
      */
-    ${entityName}DO create${entityName}(${entityName}DTO ${lowerEntityName}DTO);
+    ${entityName}VO create${entityName}(${entityName}DTO ${lowerEntityName}DTO);
 
     /**
      * 更新${entityName}

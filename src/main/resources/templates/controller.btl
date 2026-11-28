@@ -2,9 +2,11 @@ package ${basePackage}.controller.${packageName};
 
 import com.iceeboot.common.core.domain.PageResult;
 import com.iceeboot.common.core.domain.R;
-import ${basePackage}.entity.${packageName}.${entityName}DO;
-import ${basePackage}.dto.create.${entityName}DTO;
-import ${basePackage}.dto.update.${entityName}UpdateDTO;
+import com.iceeboot.common.annotation.RequirePermission;
+import com.iceeboot.common.constant.ResponseMessage;
+import jakarta.validation.Valid;
+import ${basePackage}.dto.create.${packageName}.${entityName}DTO;
+import ${basePackage}.dto.update.${packageName}.${entityName}UpdateDTO;
 import ${basePackage}.vo.${packageName}.${entityName}VO;
 import ${basePackage}.query.${packageName}.${entityName}Query;
 import ${basePackage}.service.${packageName}.I${entityName}Service;
@@ -17,12 +19,13 @@ import java.util.List;
 
 @Tag(name = "${entityName}管理", description = "${entityName}管理相关接口")
 @RestController
-@RequestMapping("/api/v1/${lowerEntityName}")
+@RequestMapping("/v1/${lowerEntityName}")
 @RequiredArgsConstructor
 public class ${entityName}Controller {
 
     private final I${entityName}Service ${lowerEntityName}Service;
 
+    @RequirePermission(dynamic = true)
     @Operation(summary = "分页查询${entityName}列表")
     @GetMapping
     public R<PageResult<${entityName}VO>> get${entityName}Page(${entityName}Query query) {
@@ -30,20 +33,23 @@ public class ${entityName}Controller {
         return R.ok(pageResult);
     }
 
+    @RequirePermission(dynamic = true)
     @Operation(summary = "创建${entityName}")
     @PostMapping
-    public R<${entityName}DO> create${entityName}(@RequestBody ${entityName}DTO ${lowerEntityName}DTO) {
-        ${entityName}DO result = ${lowerEntityName}Service.create${entityName}(${lowerEntityName}DTO);
+    public R<${entityName}VO> create${entityName}(@Valid @RequestBody ${entityName}DTO ${lowerEntityName}DTO) {
+        ${entityName}VO result = ${lowerEntityName}Service.create${entityName}(${lowerEntityName}DTO);
         return R.ok(result);
     }
 
+    @RequirePermission(dynamic = true)
     @Operation(summary = "更新${entityName}")
     @PutMapping
-    public R<Boolean> update${entityName}(@RequestBody ${entityName}UpdateDTO ${lowerEntityName}UpdateDTO) {
+    public R<Boolean> update${entityName}(@Valid @RequestBody ${entityName}UpdateDTO ${lowerEntityName}UpdateDTO) {
         Boolean result = ${lowerEntityName}Service.update${entityName}(${lowerEntityName}UpdateDTO);
         return R.ok(result);
     }
 
+    @RequirePermission(dynamic = true)
     @Operation(summary = "根据ID查询${entityName}详情")
     @GetMapping("/{id}")
     public R<${entityName}VO> get${entityName}ById(@PathVariable("id") Long id) {
@@ -51,10 +57,11 @@ public class ${entityName}Controller {
         return R.ok(${lowerEntityName});
     }
 
+    @RequirePermission(dynamic = true)
     @Operation(summary = "删除${entityName}", description = "批量删除${entityName}")
     @DeleteMapping
     public R<Void> delete${entityName}s(@RequestBody List<Long> ids) {
         boolean success = ${lowerEntityName}Service.delete${entityName}s(ids);
-        return success ? R.ok() : R.fail("删除失败");
+        return success ? R.ok() : R.fail(ResponseMessage.Common.DELETE_FAIL);
     }
 }

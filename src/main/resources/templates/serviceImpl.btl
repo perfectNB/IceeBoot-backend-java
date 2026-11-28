@@ -6,8 +6,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.iceeboot.common.core.domain.PageResult;
 import ${basePackage}.entity.${packageName}.${entityName}DO;
-import ${basePackage}.dto.create.${entityName}DTO;
-import ${basePackage}.dto.update.${entityName}UpdateDTO;
+import ${basePackage}.dto.create.${packageName}.${entityName}DTO;
+import ${basePackage}.dto.update.${packageName}.${entityName}UpdateDTO;
 import ${basePackage}.vo.${packageName}.${entityName}VO;
 import ${basePackage}.mapper.${packageName}.${entityName}Mapper;
 import ${basePackage}.query.${packageName}.${entityName}Query;
@@ -16,11 +16,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
+import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * ${entityName}服务实现类
@@ -48,29 +47,19 @@ public class ${entityName}ServiceImpl extends ServiceImpl<${entityName}Mapper, $
         IPage<${entityName}DO> result = this.page(page, wrapper);
 
         // 转换为VO
-        List<${entityName}VO> voList = result.getRecords().stream().map(entity -> {
-            ${entityName}VO vo = new ${entityName}VO();
-            BeanUtils.copyProperties(entity, vo);
-            return vo;
-        }).collect(Collectors.toList());
+        List<${entityName}VO> voList = result.getRecords().stream().map(this::toVO).toList();
 
         return new PageResult<>(voList, result.getTotal(), (long) query.getPageNum(), (long) query.getPageSize());
     }
 
     @Override
-    public ${entityName}DO create${entityName}(${entityName}DTO ${lowerEntityName}DTO) {
-        try {
-            ${entityName}DO ${lowerEntityName} = new ${entityName}DO();
-            BeanUtils.copyProperties(${lowerEntityName}DTO, ${lowerEntityName});
-            
-            // TODO: 添加业务逻辑
-            
-            this.save(${lowerEntityName});
-            return ${lowerEntityName};
-        } catch (Exception e) {
-            log.error("创建${entityName}失败: {}", e.getMessage(), e);
-            throw new IceeBootException("创建${entityName}失败", e);
+    public ${entityName}VO create${entityName}(${entityName}DTO ${lowerEntityName}DTO) {
+        ${entityName}DO entity = new ${entityName}DO();
+        BeanUtils.copyProperties(${lowerEntityName}DTO, entity);
+        if (!save(entity)) {
+            throw new IceeBootException(ResponseMessage.Common.ADD_FAIL);
         }
+        return toVO(entity);
     }
 
     @Override
@@ -92,6 +81,10 @@ public class ${entityName}ServiceImpl extends ServiceImpl<${entityName}Mapper, $
         if (${lowerEntityName} == null) {
             return null;
         }
+        return toVO(${lowerEntityName});
+    }
+
+    private ${entityName}VO toVO(${entityName}DO ${lowerEntityName}) {
         ${entityName}VO vo = new ${entityName}VO();
         BeanUtils.copyProperties(${lowerEntityName}, vo);
         return vo;
@@ -99,11 +92,6 @@ public class ${entityName}ServiceImpl extends ServiceImpl<${entityName}Mapper, $
 
     @Override
     public boolean delete${entityName}s(List<Long> ids) {
-        try {
-            return this.removeByIds(ids);
-        } catch (Exception e) {
-            log.error("批量删除${entityName}失败: {}", e.getMessage(), e);
-            throw new IceeBootException("批量删除${entityName}失败", e);
-        }
+        return removeByIds(ids);
     }
 }
