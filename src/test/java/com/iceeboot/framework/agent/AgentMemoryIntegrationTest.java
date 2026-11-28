@@ -44,7 +44,7 @@ class AgentMemoryIntegrationTest {
         when(models.options(any(), any())).thenReturn(GenerateOptions.builder().build());
         control = new AgentRunControl(f.store, f.properties);
         var harness = new HarnessRuntimeFactory(models, f.properties, f.secrets, f.store,
-                mock(ISysUserService.class), f.conversations(), f.memoryTurns());
+                mock(ISysUserService.class), f.conversations(), f.memoryTurns(), f.sandboxes);
         chat = new AgentExecutionServiceImpl(f.store, harness, models, f.properties, f.json, f.quota(),
                 control, f.conversations(), f.files());
         worker = new MemoryExtractionWorker(jobs, changes, f.store, f.quota(), models, json);

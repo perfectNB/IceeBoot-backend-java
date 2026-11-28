@@ -93,6 +93,9 @@ class E2bWorkspaceTransferTest {
         Sandbox sandbox() {
             var http = new OkHttpClient.Builder().addInterceptor(chain -> {
                 var request = chain.request();
+                if (request.url().encodedPath().equals("/files")) {
+                    assertThat(request.url().host()).isEqualTo("49983-fixture-sandbox.example.invalid");
+                }
                 if(request.url().encodedPath().equals("/files") && request.method().equals("GET")) {
                     assertThat(request.header("X-Access-Token")).isEqualTo("fixture-envd-token");
                     assertThat(request.url().queryParameter("path")).startsWith("/home/user/workspace/");
@@ -122,7 +125,7 @@ class E2bWorkspaceTransferTest {
                     .domain("example.invalid").workspaceSpec(workspace).workspaceRoot(workspace.getRoot()).codec(E2bCodec.JSON).toSandboxContext();
             ((E2bSandboxClientOptions)ctx.getClientOptions()).setHttpClient(http);
             var state=new E2bSandboxState();state.setSessionId("fixture-session");state.setSandboxId("fixture-sandbox");
-            state.setSandboxDomain("example.invalid");state.setEnvdAccessToken("fixture-envd-token");state.setWorkspaceSpec(workspace);
+            state.setEnvdAccessToken("fixture-envd-token");state.setWorkspaceSpec(workspace);
             state.setWorkspaceRoot(workspace.getRoot());state.setCodec(E2bCodec.JSON);state.setPersistenceMode(E2bPersistenceMode.TAR);
             return ctx.getClient().resume(state);
         }

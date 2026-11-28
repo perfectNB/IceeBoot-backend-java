@@ -21,7 +21,7 @@ final class E2bWorkspaceTransfer {
     private E2bWorkspaceTransfer() {}
     private static Request.Builder request(String path,E2bSandboxState state,E2bSandboxClientOptions options) {
         String user=options.getRunUser()==null ? "user" : options.getRunUser();
-        String domain=state.getSandboxDomain()==null || state.getSandboxDomain().isBlank() ? "e2b.app" : state.getSandboxDomain();
+        String domain=state.getSandboxDomain()==null || state.getSandboxDomain().isBlank() ? options.getDomain() : state.getSandboxDomain();
         var url=new HttpUrl.Builder().scheme("https").host(ENVD_PORT+"-"+state.getSandboxId()+"."+domain)
                 .addPathSegment("files").addQueryParameter("path",path).addQueryParameter("username",user).build();
         var request=new Request.Builder().url(url).header("Authorization",Credentials.basic(user,""))

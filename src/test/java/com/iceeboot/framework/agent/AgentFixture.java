@@ -2,6 +2,8 @@ package com.iceeboot.framework.agent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.iceeboot.config.agent.AgentProperties;
+import com.iceeboot.config.agent.SandboxProviderConfig;
+import com.iceeboot.framework.service.agent.sandbox.AgentSandboxRegistry;
 import com.iceeboot.framework.enums.agent.*;
 import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.IAgentConfigurationService;
@@ -17,6 +19,10 @@ import java.util.*;
 class AgentFixture {
     final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     final AgentProperties properties = new AgentProperties();
+    private final SandboxProviderConfig providers = new SandboxProviderConfig();
+    final AgentSandboxRegistry sandboxes = new AgentSandboxRegistry(Map.of(
+            SandboxConfig.DEFAULT_PROVIDER, providers.aliyunE2b(properties),
+            "e2b-compatible", providers.compatibleE2b(properties)));
     final JdbcTemplate jdbc;
     private final org.mybatis.spring.SqlSessionTemplate session;
     final IAgentPersistenceService store;
@@ -150,7 +156,7 @@ class AgentFixture {
         secrets = new AgentSecrets(properties);
         var configTarget =
                 new com.iceeboot.framework.service.agent.impl.AgentConfigurationServiceImpl(
-                        store, secrets, memorySettings());
+                        store, secrets, memorySettings(), sandboxes);
         var configProxy = new org.springframework.aop.framework.ProxyFactory(configTarget);
         configProxy.addAdvice(
                 new org.springframework.transaction.interceptor.TransactionInterceptor(

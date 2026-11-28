@@ -49,7 +49,8 @@ final class MigrationCatalog {
             permissions("V019__general_user_profiles.sql"),
             schema("V020__agent_cached_tokens.sql"),
             schema("V021__model_usage_overview.sql"),
-            permissions("V022__model_usage_permission.sql"));
+            permissions("V022__model_usage_permission.sql"),
+            schema("V036__sandbox_provider.sql"));
 
     private static final List<Script> AUTHORIZATION = List.of(
             permissions("V005__framework_permissions.sql"),

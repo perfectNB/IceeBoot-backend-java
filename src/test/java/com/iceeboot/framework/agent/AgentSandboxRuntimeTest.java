@@ -40,6 +40,40 @@ class AgentSandboxRuntimeTest {
         assertThat(store.listSessionIds("1")).containsExactly("internal");
         store.delete("1","internal");assertThat(store.exists("1","internal")).isFalse();
     }
+    @Test void providerIsPinnedToReleaseAndOldClientsPreserveTheSavedProvider() throws Exception {
+        var f = new AgentFixture();
+        var original = f.configs.saveCapability(new Capability(null, CapabilityKind.SANDBOX, "python", "Python",
+                "", true, null, null, null, new SandboxConfig("python-image", 360)));
+        var release = f.publish(f.save("runner", f.model().id(), List.of(), List.of(), List.of(), List.of(),
+                true, original.id()));
+        var legacyJson = f.json.readTree(f.store.json(release));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) legacyJson.at("/capabilities/0/sandbox")).remove("provider");
+        var legacy = f.json.treeToValue(legacyJson, PublishedAgent.class);
+        var connection = f.properties.getCompatibleE2b();
+        connection.setApiKey("fixture");
+        connection.setApiBaseUrl("https://compatible.example.invalid");
+        connection.setDomain("compatible.example.invalid");
+        f.configs.saveCapability(withProvider(original, "e2b-compatible"));
+        var saved = f.configs.saveCapability(withProvider(original, null));
+        assertThat(saved.sandbox().provider()).isEqualTo("e2b-compatible");
+        var next = f.configs.preview(release.agent().id());
+        var context = f.sandboxes.filesystem(next, Map.of(), null).toSandboxContext();
+        var options = (io.agentscope.extensions.sandbox.e2b.E2bSandboxClientOptions) context.getClientOptions();
+        assertThat(options.getDomain()).isEqualTo("compatible.example.invalid");
+        assertThat(options.getTemplateId()).isEqualTo("python-image");
+        for (var prior : List.of(legacy, f.store.release(release.releaseId()))) {
+            assertThatThrownBy(() -> f.sandboxes.filesystem(prior, Map.of(), null))
+                    .hasMessage(com.iceeboot.common.constant.ResponseMessage.Agent.SANDBOX_CONNECTION_NOT_CONFIGURED);
+        }
+        assertThatThrownBy(() -> f.configs.saveCapability(withProvider(original, "unknown")))
+                .hasMessage(com.iceeboot.common.constant.ResponseMessage.Agent.SANDBOX_PROVIDER_UNKNOWN);
+    }
+
+    private Capability withProvider(Capability template, String provider) {
+        return new Capability(template.id(), template.kind(), template.code(), template.name(), "", true,
+                null, null, null, new SandboxConfig("python-image", 360, provider));
+    }
+
     @Test void releasedE2bStateDoesNotRetryAnAlreadyDestroyedInstance() {
         var spec = new ReleasedE2bFilesystemSpec();
         var client = spec.toSandboxContext().getClient();
@@ -60,7 +94,7 @@ class AgentSandboxRuntimeTest {
         var p=f.publish(f.save("file_route",f.model().id(),List.of(),List.of(),List.of(),List.of(),true,template.id()));
         var models=mock(AgentModelFactory.class);when(models.options(any(),any())).thenReturn(GenerateOptions.builder().build());
         when(models.create(any(),any())).thenReturn(HarnessExecutionTest.model((messages,tools)->HarnessExecutionTest.text("unused",1,1)));
-        var factory=new HarnessRuntimeFactory(models,f.properties,f.secrets,f.store,mock(ISysUserService.class),f.conversations(), f.memoryTurns());
+        var factory=new HarnessRuntimeFactory(models,f.properties,f.secrets,f.store,mock(ISysUserService.class),f.conversations(), f.memoryTurns(), f.sandboxes);
         var ctx=RuntimeContext.builder().userId("1").sessionId("file_session").build();
         String path=ToolResultFileStore.PATH+"test.txt";
         for(int i=0;i<2;i++) {
@@ -87,7 +121,7 @@ class AgentSandboxRuntimeTest {
         when(models.create(any(), any())).thenReturn(HarnessExecutionTest.model((messages, tools) -> rounds.getAndIncrement() == 0
                 ? HarnessExecutionTest.tool("list_files", Map.of("path", ".")) : checkedResult(f, messages)));
         var recorder = new RunRecorder(null, "", p, new Caller("1", "token"), f.store, new AtomicInteger(10));
-        var factory = new HarnessRuntimeFactory(models, f.properties, f.secrets, f.store, mock(ISysUserService.class), f.conversations(), f.memoryTurns());
+        var factory = new HarnessRuntimeFactory(models, f.properties, f.secrets, f.store, mock(ISysUserService.class), f.conversations(), f.memoryTurns(), f.sandboxes);
         // 模拟修复前的旧会话，恢复上下文不能沿用错误的目录工具白名单。
         var legacyPermissions = io.agentscope.core.permission.PermissionContextState.builder().mode(io.agentscope.core.permission.PermissionMode.DONT_ASK)
                 .addAllowRule("list_directory",new io.agentscope.core.permission.PermissionRule("list_directory","",io.agentscope.core.permission.PermissionBehavior.ALLOW,"legacy")).build();

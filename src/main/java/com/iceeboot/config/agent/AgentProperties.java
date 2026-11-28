@@ -89,6 +89,7 @@ public class AgentProperties {
     }
 
     private E2b e2b = new E2b();
+    private E2b compatibleE2b = new E2b();
 
     @Data
     public static class E2b {

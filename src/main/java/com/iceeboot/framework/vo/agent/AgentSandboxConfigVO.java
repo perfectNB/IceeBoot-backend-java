@@ -12,7 +12,10 @@ import lombok.Data;
 @Data
 @Schema(description = "AgentSandboxConfigVO")
 public class AgentSandboxConfigVO {
-    @Schema(description = "E2B 模板标识")
+    @Schema(description = "沙箱供应商编码")
+    private String provider;
+
+    @Schema(description = "沙箱模板标识")
     private String templateId;
 
     @Schema(description = "沙箱超时秒数")

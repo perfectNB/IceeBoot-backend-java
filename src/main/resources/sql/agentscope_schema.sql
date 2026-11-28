@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS t_agent_sandbox_template (
     name VARCHAR(120) NOT NULL,
     description TEXT,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    provider VARCHAR(64) NOT NULL DEFAULT 'aliyun-e2b',
     template_id VARCHAR(200) NOT NULL,
     timeout_seconds INT,
     create_by VARCHAR(64),

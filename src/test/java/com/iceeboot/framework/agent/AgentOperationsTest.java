@@ -178,7 +178,7 @@ class AgentOperationsTest {
                                     f.properties,
                                     f.secrets,
                                     f.store,
-                                    mock(ISysUserService.class), f.conversations(), f.memoryTurns()),
+                                    mock(ISysUserService.class), f.conversations(), f.memoryTurns(), f.sandboxes),
                             models,
                             f.properties,
                             f.json,

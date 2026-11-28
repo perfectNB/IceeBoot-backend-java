@@ -192,7 +192,7 @@ class AgentConfigurationTest {
                         List.of(),
                         false,
                         null);
-        assertThatThrownBy(() -> f.publish(a)).hasMessageContaining("E2B");
+        assertThatThrownBy(() -> f.publish(a)).hasMessage(com.iceeboot.common.constant.ResponseMessage.Agent.TOOL_SCRIPT_REQUIRES_SANDBOX);
     }
 
     @Test

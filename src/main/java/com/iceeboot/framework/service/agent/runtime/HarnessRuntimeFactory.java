@@ -1,6 +1,7 @@
 package com.iceeboot.framework.service.agent.runtime;
 
 import com.iceeboot.common.constant.ResponseMessage;
+import com.iceeboot.framework.service.agent.sandbox.AgentSandboxRegistry;
 import com.iceeboot.common.enums.ResultCodeEnum;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.config.agent.AgentProperties;
@@ -19,10 +20,7 @@ import io.agentscope.core.model.*;
 import io.agentscope.core.permission.*;
 import io.agentscope.core.tool.*;
 import io.agentscope.core.tool.mcp.*;
-import io.agentscope.extensions.sandbox.e2b.*;
 import io.agentscope.harness.agent.HarnessAgent;
-import io.agentscope.harness.agent.IsolationScope;
-import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 
 import org.springframework.stereotype.Component;
 
@@ -45,6 +43,7 @@ public class HarnessRuntimeFactory {
     private final ISysUserService users;
     private final IAgentConversationService conversations;
     private final MemoryTurnService memoryTurns;
+    private final AgentSandboxRegistry sandboxes;
 
     public HarnessAgent create(
             PublishedAgent p,
@@ -284,50 +283,10 @@ public class HarnessRuntimeFactory {
         if (!skills.isEmpty()) builder.skillRepository(new SnapshotSkillRepository(skills));
         if (p.agent().planMode()) builder.enablePlanMode().enableTaskList();
         if (p.agent().sandboxEnabled()) {
-            var e2b = properties.getE2b();
-            if (e2b.getApiKey().isBlank()
-                    || e2b.getApiBaseUrl().isBlank()
-                    || e2b.getDomain().isBlank())
-                throw new IceeBootException(
-                        ResultCodeEnum.ERROR.getCode(),
-                        ResponseMessage.Agent.SANDBOX_CONNECTION_NOT_CONFIGURED);
-            Capability template =
-                    p.capabilities().stream()
-                            .filter(
-                                    c ->
-                                            c.kind() == CapabilityKind.SANDBOX
-                                                    && Objects.equals(
-                                                            c.id(), p.agent().sandboxTemplateId()))
-                            .findFirst()
-                            .orElseThrow(
-                                    () ->
-                                            new IceeBootException(
-                                                    ResultCodeEnum.ERROR.getCode(),
-                                                    ResponseMessage.Agent
-                                                            .SANDBOX_RELEASE_TEMPLATE_MISSING));
-            WorkspaceSpec workspace = new WorkspaceSpec();
-            workspace.setRoot("/home/user/workspace");
             Map<String, String> env = new LinkedHashMap<>();
             if (p.agent().environment() != null)
                 p.agent().environment().forEach((k, v) -> env.put(k, secrets.decrypt(v)));
-            workspace.setEnvironment(env);
-            E2bFilesystemSpec spec =
-                    new ReleasedE2bFilesystemSpec().observe(recorder, sandbox -> {
-                        if(recorder.files()!=null) recorder.files().stage(sandbox,recorder);
-                    })
-                            .apiKey(e2b.getApiKey())
-                            .apiBaseUrl(e2b.getApiBaseUrl())
-                            .domain(e2b.getDomain())
-                            .templateId(template.sandbox().templateId())
-                            .workspaceRoot(workspace.getRoot())
-                            .workspaceSpec(workspace)
-                            .codec(E2bCodec.JSON)
-                            .sandboxTimeoutSeconds(
-                                    template.sandbox().timeoutSeconds() == null
-                                            ? 600
-                                            : template.sandbox().timeoutSeconds());
-            spec.isolationScope(IsolationScope.SESSION);
-            builder.filesystem(spec);
+            builder.filesystem(sandboxes.filesystem(p, env, recorder));
         } else builder.disableFilesystemTools().disableShellTool();
         var agent = builder.build();
         try {

@@ -43,7 +43,7 @@ class AgentMigrationTest {
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_agent_schema_history", Integer.class))
-                .isEqualTo(17);
+                .isEqualTo(18);
         jdbc.update("INSERT INTO t_agent_usage_quota(user_id,usage_day) VALUES('1',CURRENT_DATE)");
         jdbc.update("UPDATE t_agent_schema_history SET checksum='tampered' WHERE version=1");
         assertThatThrownBy(migrations::migrateSchema)
@@ -61,11 +61,14 @@ class AgentMigrationTest {
         jdbc.execute(
                 "ALTER TABLE t_agent_run ADD COLUMN cancel_requested BOOLEAN NOT NULL DEFAULT"
                         + " FALSE");
+        jdbc.update("INSERT INTO t_agent_sandbox_template(code,name,template_id) VALUES('legacy','Legacy','python')");
         new SchemaMigrationService(source).migrateSchema();
+        assertThat(jdbc.queryForObject("SELECT provider FROM t_agent_sandbox_template WHERE code='legacy'", String.class))
+                .isEqualTo("aliyun-e2b");
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_agent_schema_history", Integer.class))
-                .isEqualTo(17);
+                .isEqualTo(18);
         jdbc.execute("SELECT cancel_requested,heartbeat_at,error_code,trace_id FROM t_agent_run");
     }
 

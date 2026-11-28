@@ -18,7 +18,7 @@ class AgentWorkbenchTest {
         return f.publish(f.save(code,f.model().id(),skills,List.of(),List.of(),List.of(),sandbox,template));
     }
     AgentWorkbenchServiceImpl workbench() {
-        return new AgentWorkbenchServiceImpl(f.configs,f.store,f.properties,f.json,mock(AgentRunControl.class));
+        return new AgentWorkbenchServiceImpl(f.configs,f.store,f.sandboxes,f.json,mock(AgentRunControl.class));
     }
     @Test void rollbackCreatesNewImmutableReleaseAndLeavesDraftAndExistingSessionsUntouched() {
         var first=publish("rollback",false,List.of());

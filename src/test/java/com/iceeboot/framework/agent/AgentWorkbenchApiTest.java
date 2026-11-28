@@ -29,7 +29,7 @@ class AgentWorkbenchApiTest {
         when(users.getUserRoles(7L)).thenReturn(List.of("superAdmin"));
         when(users.getUserRoles(8L)).thenReturn(List.of("superAdmin"));
         var mvc=MockMvcBuilders.standaloneSetup(new AgentWorkbenchController(
-                new AgentWorkbenchServiceImpl(f.configs,f.store,f.properties,f.json,mock(AgentRunControl.class)),
+                new AgentWorkbenchServiceImpl(f.configs,f.store,f.sandboxes,f.json,mock(AgentRunControl.class)),
                 f.configs,f.files(),f.recovery(),users,new AgentApiConverter(f.json)))
                 .setControllerAdvice(new AgentConsoleExceptionHandler()).build();
         String root="/v1/agent-console/agents/"+id+"/sessions/session/files";

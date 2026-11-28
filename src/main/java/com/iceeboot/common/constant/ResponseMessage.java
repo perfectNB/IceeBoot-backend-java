@@ -327,8 +327,8 @@ public class ResponseMessage {
         public static final String TOOL_INPUT_SCHEMA_OBJECT_REQUIRED = "工具参数必须是 object JSON Schema";
         public static final String TOOL_SCRIPT_REQUIRED = "请填写脚本命令";
         public static final String TOOL_HTTP_METHOD_UNSUPPORTED = "不支持的 HTTP 方法";
-        public static final String TOOL_SCRIPT_REQUIRES_SANDBOX = "脚本工具需要启用 E2B 沙箱";
-        public static final String TOOL_SANDBOX_UNAVAILABLE = "该 Agent 未配置 E2B 执行能力";
+        public static final String TOOL_SCRIPT_REQUIRES_SANDBOX = "脚本工具需要启用沙箱";
+        public static final String TOOL_SANDBOX_UNAVAILABLE = "该 Agent 未配置沙箱执行能力";
         public static final String TOOL_PROJECT_PERMISSION_DENIED = "调用者没有项目接口所需权限";
         public static final String TOOL_PROJECT_PATH_INVALID = "项目接口必须是以 / 开头的相对路径";
         public static final String TOOL_PROJECT_PERMISSION_REQUIRED = "项目接口必须指定权限码";
@@ -339,9 +339,10 @@ public class ResponseMessage {
         public static final String MCP_CONNECT_FAILED = "MCP 连接失败";
         public static final String MCP_TOOL_NOT_FOUND = "MCP 配置包含不存在的工具：%s";
         public static final String SANDBOX_WORKSPACE_UPLOAD_FAILED = "沙箱工作区文件上传失败";
-        public static final String SANDBOX_TEMPLATE_REQUIRED = "请填写阿里云 E2B 模板 ID 或名称";
+        public static final String SANDBOX_TEMPLATE_REQUIRED = "请填写沙箱模板 ID 或名称";
         public static final String SANDBOX_TEMPLATE_NOT_SELECTED = "请选择沙箱模板";
-        public static final String SANDBOX_CONNECTION_NOT_CONFIGURED = "请在 application 中配置阿里云 E2B 连接信息";
+        public static final String SANDBOX_CONNECTION_NOT_CONFIGURED = "请在服务端配置所选 E2B 服务的 API Key、API 地址和域名";
+        public static final String SANDBOX_PROVIDER_UNKNOWN = "未注册该沙箱供应商，请检查供应商编码";
         public static final String SANDBOX_RELEASE_TEMPLATE_MISSING = "发布版本没有沙箱模板";
         public static final String AGENT_NOT_FOUND = "智能体不存在";
         public static final String AGENT_CREATE_FAILED = "创建智能体失败";

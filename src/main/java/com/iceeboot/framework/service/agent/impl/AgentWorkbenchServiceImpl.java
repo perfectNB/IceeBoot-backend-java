@@ -2,14 +2,14 @@ package com.iceeboot.framework.service.agent.impl;
 
 import com.fasterxml.jackson.databind.*;
 import com.iceeboot.common.constant.ResponseMessage;
+import com.iceeboot.framework.service.agent.sandbox.AgentSandboxRegistry;
 import com.iceeboot.common.exception.IceeBootException;
-import com.iceeboot.config.agent.AgentProperties;
 import com.iceeboot.framework.enums.agent.CapabilityKind;
 import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.*;
 import com.iceeboot.framework.service.agent.runtime.*;
 import com.iceeboot.framework.vo.agent.*;
-import io.agentscope.extensions.sandbox.e2b.*;
+import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import io.agentscope.harness.agent.sandbox.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 public class AgentWorkbenchServiceImpl implements IAgentWorkbenchService {
     private final IAgentConfigurationService configs;
     private final IAgentPersistenceService store;
-    private final AgentProperties properties;
+    private final AgentSandboxRegistry sandboxes;
     private final ObjectMapper json;
     private final AgentRunControl control;
     private static final Set<String> SENSITIVE = Set.of("apiKey","headers","environment");
@@ -93,23 +93,22 @@ public class AgentWorkbenchServiceImpl implements IAgentWorkbenchService {
                     dependencies.hasPython() || dependencies.hasNode() ? "技能包含脚本，当前未开启沙箱，无法检查或执行这些脚本。" : "当前配置无需脚本执行环境。",0));
             return result(started,checks);
         }
-        var e2b=properties.getE2b();
-        if(e2b.getApiKey().isBlank() || e2b.getApiBaseUrl().isBlank() || e2b.getDomain().isBlank()) {
-            checks.add(new AgentPreflightVO.Check("沙箱连接","ERROR",ResponseMessage.Agent.SANDBOX_CONNECTION_NOT_CONFIGURED,0));
-            return result(started,checks);
+        SandboxFilesystemSpec spec;
+        try {
+            spec = sandboxes.filesystem(p, Map.of(), null);
+        } catch (IceeBootException failure) {
+            checks.add(new AgentPreflightVO.Check("沙箱连接", "ERROR", failure.getMessage(), 0));
+            return result(started, checks);
         }
         control.acquire();
         Sandbox sandbox=null;
         long environment=System.nanoTime();
         try {
-            Capability template=p.capabilities().stream().filter(c -> c.kind()==CapabilityKind.SANDBOX).findFirst().orElseThrow();
-            var workspace=new WorkspaceSpec(); workspace.setRoot("/home/user/workspace");
-            var spec=new ReleasedE2bFilesystemSpec().apiKey(e2b.getApiKey()).apiBaseUrl(e2b.getApiBaseUrl())
-                    .domain(e2b.getDomain()).templateId(template.sandbox().templateId()).workspaceSpec(workspace)
-                    .workspaceRoot(workspace.getRoot()).codec(E2bCodec.JSON).sandboxTimeoutSeconds(120);
-            var context=spec.toSandboxContext();
-            @SuppressWarnings("unchecked") var client=(SandboxClient<E2bSandboxClientOptions>)context.getClient();
-            sandbox=client.create(context.getWorkspaceSpec(),context.getSnapshotSpec(),(E2bSandboxClientOptions)context.getClientOptions());
+            var context = spec.toSandboxContext();
+            // SDK 将 client 与同一 spec 的 options 分开返回，二者的类型由 provider 保证一致。
+            @SuppressWarnings("unchecked")
+            var client = (SandboxClient<SandboxClientOptions>) context.getClient();
+            sandbox = client.create(context.getWorkspaceSpec(), context.getSnapshotSpec(), context.getClientOptions());
             sandbox.start();
             checks.add(new AgentPreflightVO.Check("沙箱启动与工作目录","PASS","模板可用，工作目录已就绪。",elapsed(environment)));
             if(dependencies.hasPython() || !dependencies.distributions().isEmpty()) {

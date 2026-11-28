@@ -132,7 +132,7 @@ public class AgentApiConverter {
                 null,
                 null,
                 null,
-                new SandboxConfig(request.getTemplateId(), request.getTimeoutSeconds()));
+                new SandboxConfig(request.getTemplateId(), request.getTimeoutSeconds(), request.getProvider()));
     }
 
     public AgentSandboxTemplateVO sandboxVO(Capability value) {

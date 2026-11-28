@@ -34,7 +34,7 @@ class HarnessExecutionTest {
         models = mock(AgentModelFactory.class);
         users = mock(ISysUserService.class);
         when(models.options(any(), any())).thenReturn(GenerateOptions.builder().build());
-        var factory = new HarnessRuntimeFactory(models, f.properties, f.secrets, f.store, users, f.conversations(), f.memoryTurns());
+        var factory = new HarnessRuntimeFactory(models, f.properties, f.secrets, f.store, users, f.conversations(), f.memoryTurns(), f.sandboxes);
         service =
                 new com.iceeboot.framework.service.agent.impl.AgentExecutionServiceImpl(
                         f.store,
@@ -424,7 +424,7 @@ class HarnessExecutionTest {
         f.publish(agent);
         f.properties.setWorkspace(java.nio.file.Files.createTempDirectory("empty-workspace").toString());
         var secondRuntime=new com.iceeboot.framework.service.agent.impl.AgentExecutionServiceImpl(
-            f.store,new HarnessRuntimeFactory(models,f.properties,f.secrets,f.store,users,f.conversations(), f.memoryTurns()),
+            f.store,new HarnessRuntimeFactory(models,f.properties,f.secrets,f.store,users,f.conversations(), f.memoryTurns(), f.sandboxes),
             models,f.properties,f.json,f.quota(),new AgentRunControl(f.store,f.properties),f.conversations(),f.files());
         secondRuntime.invoke("chat",new InvokeRequest("what did I say","same"),new Caller("1","token"));
         assertThat(f.conversations().require(agent.draft().id(),"1","same").getVersion()).isEqualTo(version);

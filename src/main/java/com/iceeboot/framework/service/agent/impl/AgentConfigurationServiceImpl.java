@@ -3,6 +3,7 @@ package com.iceeboot.framework.service.agent.impl;
 import com.iceeboot.framework.service.agent.memory.MemorySettingsService;
 
 import com.iceeboot.common.constant.ResponseMessage;
+import com.iceeboot.framework.service.agent.sandbox.AgentSandboxRegistry;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.enums.agent.*;
 import com.iceeboot.framework.model.agent.*;
@@ -26,8 +27,10 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     private final AgentSecrets secrets;
 
     private final MemorySettingsService memory;
+    private final AgentSandboxRegistry sandboxes;
     public AgentConfigurationServiceImpl(IAgentPersistenceService store, AgentSecrets secrets,
-            MemorySettingsService memory) {
+            MemorySettingsService memory, AgentSandboxRegistry sandboxes) {
+        this.sandboxes = sandboxes;
         this.memory = memory;
         this.store = store;
         this.secrets = secrets;
@@ -236,6 +239,12 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                                 && sandbox.templateId() != null
                                 && !sandbox.templateId().isBlank(),
                         ResponseMessage.Agent.SANDBOX_TEMPLATE_REQUIRED);
+                String provider = sandbox.provider();
+                if (provider == null) {
+                    provider = old == null ? SandboxConfig.DEFAULT_PROVIDER : old.sandbox().provider();
+                }
+                sandboxes.require(provider);
+                sandbox = new SandboxConfig(sandbox.templateId(), sandbox.timeoutSeconds(), provider);
                 skill = null;
                 tool = null;
                 mcp = null;

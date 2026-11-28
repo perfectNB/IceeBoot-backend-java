@@ -205,6 +205,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 row.setDescription(c.description());
                 row.setEnabled(c.enabled());
                 row.setTemplateId(c.sandbox().templateId());
+                row.setProvider(c.sandbox().provider());
                 row.setTimeoutSeconds(c.sandbox().timeoutSeconds());
                 saveDetail(sandboxes, row, c.id() == null);
             }
@@ -315,7 +316,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 null,
                 null,
                 null,
-                new SandboxConfig(r.getTemplateId(), r.getTimeoutSeconds()));
+                new SandboxConfig(r.getTemplateId(), r.getTimeoutSeconds(), r.getProvider()));
     }
 
     private Capability knowledge(AgentKnowledgeDO r) {
