@@ -1,5 +1,6 @@
 package com.iceeboot.framework.service.workflow;
 
+import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.dto.create.workflow.ApprovalDesign;
 import com.iceeboot.framework.vo.workflow.ApprovalViews.PendingTask;
@@ -19,6 +20,10 @@ public class ApprovalEngine {
     private final RepositoryService repository;
     private final RuntimeService runtime;
     private final TaskService tasks;
+
+    public static void rejectManagedTenant(String tenant) {
+        if (TENANT.equals(tenant)) throw new IceeBootException(ResponseMessage.WorkflowMessage.MANAGED_TENANT);
+    }
 
     /** Also deploys a pre-upgrade published snapshot on its first new submission. */
     String definition(ApprovalDesign design, int version) {

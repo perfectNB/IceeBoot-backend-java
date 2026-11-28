@@ -477,7 +477,7 @@ class ApprovalLifecycleTest {
             String id = cases.submit(new Submit("purchase",1,form("1","2","甲")));
             String instance = jdbc.queryForObject("SELECT instance_id FROM t_workflow_engine_round WHERE application_id=?",String.class,id);
             var raw = new com.iceeboot.framework.service.workflow.impl.WorkflowServiceImpl(processEngine.getRuntimeService(),
-                    processEngine.getTaskService(),processEngine.getHistoryService(),processEngine.getRepositoryService(),users);
+                    processEngine.getTaskService(),processEngine.getHistoryService(),processEngine.getRepositoryService(),users, null);
             assertThat(raw.getDefinitions(null)).isEmpty();
             assertThatThrownBy(() -> raw.deleteProcessInstance(instance,"")).isInstanceOf(IceeBootException.class);
             String task = cases.detail(id).tasks().getFirst().id();

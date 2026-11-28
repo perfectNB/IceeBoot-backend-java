@@ -12,7 +12,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.iceeboot.common.constant.SystemConstants;
-import com.iceeboot.common.service.pay.factory.PayFactory;
+import com.iceeboot.framework.service.pay.entitlement.PayFactory;
 import org.springframework.transaction.annotation.Transactional;
 import com.iceeboot.common.core.domain.PageResult;
 import com.iceeboot.common.exception.IceeBootException;

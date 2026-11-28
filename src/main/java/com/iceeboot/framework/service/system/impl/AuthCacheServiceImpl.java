@@ -668,7 +668,7 @@ public class AuthCacheServiceImpl implements IAuthCacheService {
     }
 
     private static final AntPathMatcher URL_MATCHER = new AntPathMatcher();
-    private static final Set<String> HTTP_METHODS =
+    static final Set<String> HTTP_METHODS =
             Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "*");
 
     @Override
@@ -719,36 +719,20 @@ public class AuthCacheServiceImpl implements IAuthCacheService {
         return key.substring(key.indexOf(' ') + 1);
     }
 
-    private static boolean isMethodAwareKey(String key) {
-        if (key == null) return false;
-        int separator = key.indexOf(' ');
-        return separator > 0 && HTTP_METHODS.contains(key.substring(0, separator))
-                && key.substring(separator + 1).startsWith("/");
-    }
-
     @Override
     public void setUrlPermissions(String url, List<String> permissions) {
         if (!StringUtils.hasText(url)) return;
-        Map<String, List<String>> mappings = new HashMap<>(getAllUrlPermissions());
-        // 保留旧设置接口的“所有 HTTP 方法”语义，方法专属配置由权限表维护。
-        String key = "* " + url;
-        mappings.keySet().removeIf(route -> routePath(route).equals(url));
-        if (permissions == null || permissions.isEmpty()) mappings.remove(key);
-        else mappings.put(key, List.copyOf(permissions));
-        redisTemplate.opsForValue().set(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY, mappings);
+        RoutePermissionCache.update(redisTemplate, this::loadUrlPermissionsFromDB, mappings -> {
+            mappings.keySet().removeIf(route -> routePath(route).equals(url));
+            if (permissions != null && !permissions.isEmpty()) {
+                mappings.put("* " + url, List.copyOf(permissions));
+            }
+        });
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public Map<String, List<String>> getAllUrlPermissions() {
-        Map<String, List<String>> mappings = (Map<String, List<String>>) redisTemplate.opsForValue()
-                .get(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY);
-        // 旧缓存只按 URL 存储，不能直接参与新的方法级授权。
-        if (mappings == null || mappings.keySet().stream().anyMatch(key -> !isMethodAwareKey(key))) {
-            mappings = loadUrlPermissionsFromDB();
-            redisTemplate.opsForValue().set(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY, mappings);
-        }
-        return mappings;
+        return RoutePermissionCache.read(redisTemplate, this::loadUrlPermissionsFromDB);
     }
 
     @Override

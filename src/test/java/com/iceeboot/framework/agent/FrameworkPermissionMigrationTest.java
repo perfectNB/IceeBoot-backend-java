@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.iceeboot.common.annotation.RequirePermission;
-import com.iceeboot.framework.service.database.AgentSchemaMigrationService;
+import com.iceeboot.framework.service.database.SchemaMigrationService;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -30,7 +30,7 @@ class FrameworkPermissionMigrationTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         seedHistoricalState(source, jdbc);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migratePermissions();
         var before = rbacSnapshot(jdbc);
@@ -62,7 +62,7 @@ class FrameworkPermissionMigrationTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         seedHistoricalState(source, jdbc);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migratePermissions();
         List<Map<String, Object>> before = rbacSnapshot(jdbc);
@@ -105,7 +105,7 @@ class FrameworkPermissionMigrationTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         seedHistoricalState(source, jdbc);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migratePermissions();
         List<Map<String, Object>> before = rbacSnapshot(jdbc);
@@ -125,7 +125,7 @@ class FrameworkPermissionMigrationTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         seedHistoricalState(source, jdbc);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migratePermissions();
         assertThat(count(jdbc,
@@ -162,7 +162,7 @@ class FrameworkPermissionMigrationTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         seedHistoricalState(source, jdbc);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migratePermissions();
         var model = catalog().stream().filter(endpoint -> endpoint.method().equals("GET")
@@ -193,7 +193,7 @@ class FrameworkPermissionMigrationTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         seedHistoricalState(source, jdbc);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migratePermissions();
         var icons = jdbc.queryForList(
@@ -219,7 +219,7 @@ class FrameworkPermissionMigrationTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         seedHistoricalState(source, jdbc);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migratePermissions();
         assertThat(count(jdbc, "SELECT COUNT(*) FROM t_menu WHERE name='AgentMemory' AND hidden=0 AND title='通用画像' AND status='active' AND del_flag=0")).isEqualTo(1);
@@ -244,7 +244,7 @@ class FrameworkPermissionMigrationTest {
                 + "(910,'WorkflowInstances','WorkflowInstances','/admin/workflow/instance',0),"
                 + "(911,'WorkflowTasks','WorkflowTasks','/admin/workflow/task',0)");
         jdbc.update("INSERT INTO t_role_menu(role_id,menu_id,del_flag) VALUES(3,910,0),(3,911,0)");
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migratePermissions();
         assertThat(jdbc.queryForList("SELECT CONCAT(m.title,' ',m.name,' ',m.component,' ',m.path)"

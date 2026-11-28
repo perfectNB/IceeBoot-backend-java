@@ -144,7 +144,7 @@ Use the three console screens below to review the result. The screenshots use th
 
    ![Role permission tree for page access and individual operations](docs/screenshots/role-permissions.png)
 
-**Verify access.** Check that the new script appears in [db/agent](src/main/resources/db/agent) and in the list maintained by the [migration service](src/main/java/com/iceeboot/framework/service/database/AgentSchemaMigrationService.java). Add the protected endpoint to the [API permission catalog](src/test/resources/rbac/permission-catalog.json). Start the backend against the development database and check the migration history. Sign in again as an administrator, open the page through its menu, and load the list. Then call the endpoint directly with an unauthorized account and verify that the response denies access. This checks the server-side authorization as well as what the UI displays. See the [framework permission conventions](docs/framework-permissions-20261111.md).
+**Verify access.** Check that the new script appears in [db/agent](src/main/resources/db/agent) and in the list maintained by the [migration catalog](src/main/java/com/iceeboot/framework/service/database/MigrationCatalog.java). Add the protected endpoint to the [API permission catalog](src/test/resources/rbac/permission-catalog.json). Start the backend against the development database and check the migration history. Sign in again as an administrator, open the page through its menu, and load the list. Then call the endpoint directly with an unauthorized account and verify that the response denies access. This checks the server-side authorization as well as what the UI displays. See the [framework permission conventions](docs/framework-permissions-20261111.md).
 
 <a id="e2b-setup"></a>
 

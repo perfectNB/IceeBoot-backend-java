@@ -13,7 +13,7 @@ import com.iceeboot.framework.query.pay.PayRecordQuery;
 import com.iceeboot.framework.vo.pay.PayRecordVO;
 import jakarta.servlet.http.HttpServletRequest;
 
-import com.iceeboot.framework.enums.pay.PaymentChannel;
+import com.iceeboot.common.service.pay.PaymentChannel;
 import com.iceeboot.common.service.pay.client.VerifiedPayment;
 import java.util.List;
 

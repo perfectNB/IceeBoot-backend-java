@@ -22,7 +22,7 @@ class CodeGeneratorTest {
     @Test
     void generatedCrudCompilesAndProtectsEveryEndpoint() throws Exception {
         CodeGenerator generator = new CodeGenerator(project);
-        generator.generateCode("example", "Widget");
+        generator.generateCode("example", "Class");
         Path classes = Files.createDirectory(project.resolve("classes"));
         var args = new ArrayList<>(List.of("-classpath", System.getProperty("java.class.path"),
                 "-d", classes.toString(), "-proc:full"));
@@ -31,16 +31,16 @@ class CodeGeneratorTest {
         }
         assertThat(ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(String[]::new))).isZero();
         try (var loader = new URLClassLoader(new java.net.URL[]{classes.toUri().toURL()}, getClass().getClassLoader())) {
-            var controller = loader.loadClass("com.iceeboot.framework.controller.example.WidgetController");
-            assertThat(controller.getAnnotation(RequestMapping.class).value()).containsExactly("/v1/widget");
+            var controller = loader.loadClass("com.iceeboot.framework.controller.example.ClassController");
+            assertThat(controller.getAnnotation(RequestMapping.class).value()).containsExactly("/v1/class");
             var endpoints = java.util.Arrays.stream(controller.getDeclaredMethods())
                     .filter(method -> AnnotatedElementUtils.hasAnnotation(method, RequestMapping.class)).toList();
             assertThat(endpoints).hasSize(5).allSatisfy(method -> {
                 assertThat(method.getAnnotation(RequirePermission.class).dynamic()).isTrue();
-                assertThat(method.getGenericReturnType().getTypeName()).doesNotContain("WidgetDO");
+                assertThat(method.getGenericReturnType().getTypeName()).doesNotContain("ClassDO");
             });
-            var create = controller.getMethod("createWidget", loader.loadClass("com.iceeboot.framework.dto.create.example.WidgetDTO"));
-            assertThat(create.getGenericReturnType().getTypeName()).contains("framework.vo.example.WidgetVO");
+            var create = controller.getMethod("createClass", loader.loadClass("com.iceeboot.framework.dto.create.example.ClassDTO"));
+            assertThat(create.getGenericReturnType().getTypeName()).contains("framework.vo.example.ClassVO");
         }
     }
 
@@ -51,6 +51,8 @@ class CodeGeneratorTest {
         Files.writeString(path, "existing entity");
         assertThatThrownBy(() -> new CodeGenerator(project).generateCode("example", "Widget"))
                 .isInstanceOf(IceeBootException.class);
+        assertThatThrownBy(() -> new CodeGenerator(project).deleteCode("example", "Widget"))
+                .isInstanceOf(IceeBootException.class).hasMessageContaining("文件不属于");
         assertThat(Files.readString(path)).isEqualTo("existing entity");
         assertThat(project.resolve("src/main/java/com/iceeboot/framework/controller")).doesNotExist();
     }

@@ -5,6 +5,7 @@ import com.iceeboot.framework.dto.create.workflow.ProcessStartDTO;
 import com.iceeboot.framework.dto.update.workflow.ProcessInstanceDeleteDTO;
 import com.iceeboot.framework.dto.update.workflow.TaskCompleteDTO;
 import com.iceeboot.framework.query.workflow.ProcessDefinitionQuery;
+import com.iceeboot.framework.vo.workflow.WorkflowViews.*;
 import org.activiti.engine.runtime.ProcessInstance;
 import org.activiti.engine.task.Task;
 
@@ -72,21 +73,21 @@ public interface IWorkflowService {
 
     List<Task> getMyTasks();
 
-    List<Map<String, Object>> getDefinitions(ProcessDefinitionQuery query);
+    List<Definition> getDefinitions(ProcessDefinitionQuery query);
 
-    Map<String, Object> deployProcess(ProcessDeployDTO dto);
+    DeploymentResult deployProcess(ProcessDeployDTO dto);
 
-    Map<String, Object> updateProcessDefinition(String definitionId, ProcessDeployDTO dto);
+    DeploymentResult updateProcessDefinition(String definitionId, ProcessDeployDTO dto);
 
     void deleteProcessDefinition(String definitionId, boolean cascade);
 
     String getDefinitionXml(String definitionId);
 
-    Map<String, Object> getDefinitionDiagram(String definitionId);
+    Diagram getDefinitionDiagram(String definitionId);
 
-    List<Map<String, Object>> getDefinitionNodes(String definitionId);
+    List<Node> getDefinitionNodes(String definitionId);
 
-    List<Map<String, Object>> getProcessInstances(String definitionKey, String businessKey, Boolean includeEnded);
+    List<InstanceRow> getProcessInstances(String definitionKey, String businessKey, Boolean includeEnded);
 
     /**
      * 获取流程实例
@@ -98,11 +99,11 @@ public interface IWorkflowService {
 
     ProcessInstance getProcessInstance(String processInstanceId);
 
-    List<Map<String, Object>> getProcessInstanceNodes(String processInstanceId);
+    List<Node> getProcessInstanceNodes(String processInstanceId);
 
-    Map<String, Object> getProcessInstanceDiagram(String processInstanceId);
+    Diagram getProcessInstanceDiagram(String processInstanceId);
 
-    List<Map<String, Object>> getProcessInstanceHistory(String processInstanceId);
+    List<HistoryRow> getProcessInstanceHistory(String processInstanceId);
 
     /**
      * 删除流程实例

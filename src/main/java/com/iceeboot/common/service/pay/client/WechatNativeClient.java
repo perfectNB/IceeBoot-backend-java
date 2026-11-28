@@ -1,6 +1,6 @@
 package com.iceeboot.common.service.pay.client;
 
-import com.iceeboot.framework.enums.pay.PaymentChannel;
+import com.iceeboot.common.service.pay.PaymentChannel;
 import com.wechat.pay.java.core.RSAPublicKeyConfig;
 import com.wechat.pay.java.core.notification.NotificationParser;
 import com.wechat.pay.java.core.notification.RequestParam;

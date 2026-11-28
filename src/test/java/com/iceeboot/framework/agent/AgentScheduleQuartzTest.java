@@ -9,6 +9,7 @@ import com.iceeboot.framework.job.AgentScheduleDispatchJob;
 import com.iceeboot.framework.service.agent.schedule.AgentScheduleCoordinator;
 import org.junit.jupiter.api.Test;
 import org.quartz.*;
+import com.iceeboot.framework.job.AgentRunRecoveryJob;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -30,6 +31,13 @@ class AgentScheduleQuartzTest {
                 JobKey key = JobKey.jobKey("agent-schedule-dispatch", "agent-system");
                 assertThat(scheduler.checkExists(key)).isTrue();
                 assertThat(scheduler.getTriggersOfJob(key)).hasSize(1);
+                JobKey recoveryKey = JobKey.jobKey("agent-run-recovery", "agent-system");
+                assertThat(scheduler.getJobDetail(recoveryKey).getJobClass()).isEqualTo(AgentRunRecoveryJob.class);
+                assertThat(scheduler.getTriggersOfJob(recoveryKey)).singleElement().satisfies(trigger -> {
+                    SimpleTrigger timer = (SimpleTrigger) trigger;
+                    assertThat(timer.getRepeatCount()).isEqualTo(SimpleTrigger.REPEAT_INDEFINITELY);
+                    assertThat(timer.getRepeatInterval()).isEqualTo(30_000L);
+                });
                 var job = context.getAutowireCapableBeanFactory().createBean(AgentScheduleDispatchJob.class);
                 job.execute(null);
                 verify(coordinator).tick();

@@ -5,7 +5,7 @@ import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.enums.agent.MemoryScope;
 import com.iceeboot.framework.model.agent.PublishedAgent;
 import com.iceeboot.framework.model.agent.memory.MemoryData.Suggestion;
-import com.iceeboot.framework.service.agent.IAgentConversationService;
+import com.iceeboot.framework.service.agent.memory.MemoryTurnService;
 import io.agentscope.core.agent.*;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.message.*;
@@ -21,7 +21,7 @@ import java.util.function.Function;
 final class DatabaseMemoryTools implements MiddlewareBase {
     static final String READ = "recall_memory";
     static final String UPDATE = "update_memory";
-    private final IAgentConversationService conversations;
+    private final MemoryTurnService memory;
     private final PublishedAgent release;
     private final String user;
     private final String session;
@@ -32,9 +32,9 @@ final class DatabaseMemoryTools implements MiddlewareBase {
     private record Recall(String callId, String data) {}
     private volatile Recall latest;
 
-    DatabaseMemoryTools(IAgentConversationService conversations, PublishedAgent release, String user,
+    DatabaseMemoryTools(MemoryTurnService memory, PublishedAgent release, String user,
                         String session, RunRecorder recorder, Toolkit toolkit) {
-        this.conversations = conversations;
+        this.memory = memory;
         this.release = release;
         this.user = user;
         this.session = session;
@@ -113,12 +113,12 @@ final class DatabaseMemoryTools implements MiddlewareBase {
                 String receipt;
                 if (getName().equals(READ)) {
                     latest = null;
-                    latest = new Recall(param.getToolUseBlock().getId(), conversations.readMemory(release, user));
+                    latest = new Recall(param.getToolUseBlock().getId(), memory.read(release, user));
                     receipt = "已读取获授权的长期记忆";
                 } else {
                     var update = new Suggestion(MemoryScope.valueOf((String) input.get("scope")),
                             (String) input.get("field"), (String) input.get("value"), (String) input.get("quote"));
-                    receipt = conversations.updateMemory(release, user, session, recorder.id, update);
+                    receipt = memory.update(release, user, session, recorder.id, update);
                     latest = null;
                 }
                 return ToolResultBlock.text(receipt).withState(ToolResultState.SUCCESS);

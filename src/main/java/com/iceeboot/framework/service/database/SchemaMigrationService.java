@@ -2,7 +2,7 @@ package com.iceeboot.framework.service.database;
 
 import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
-import com.iceeboot.framework.service.agent.support.AgentDiagnostics;
+import lombok.extern.slf4j.Slf4j;
 
 import lombok.RequiredArgsConstructor;
 
@@ -21,33 +21,27 @@ import java.util.regex.*;
 
 import javax.sql.DataSource;
 
-/** Agent 数据库版本管理。MySQL DDL 隐式提交，按列/索引元数据恢复未完成升级。 */
+/** 框架数据库版本管理。MySQL DDL 隐式提交，按列/索引元数据恢复未完成升级。 */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Order(Ordered.HIGHEST_PRECEDENCE)
-public class AgentSchemaMigrationService implements ApplicationRunner {
+public class SchemaMigrationService implements ApplicationRunner {
     private final DataSource source;
-    private static final List<String> SCHEMA =
-            List.of(
-                    "V001__agent_baseline.sql",
-                    "V002__agent_operations.sql",
-                    "V003__active_code_indexes.sql", "V006__agent_sessions.sql", "V009__agent_progress.sql", "V012__agent_files.sql", "V014__agent_schedules.sql", "V016__agent_memory.sql", "V020__agent_cached_tokens.sql", "V021__model_usage_overview.sql", "V023__payment_entitlements.sql", "V025__approval_workflow.sql", "V027__approval_engine.sql", "V029__approval_intake.sql", "V031__approval_audience.sql", "V033__approval_launch_roles.sql", "V035__approval_draft_name.sql");
-
     @Override
     public void run(ApplicationArguments args) {
         migrateSchema();
     }
 
     public void migrateSchema() {
-        migrate(SCHEMA);
+        migrate(MigrationCatalog.forPhase(MigrationCatalog.Phase.SCHEMA));
     }
 
     public void migratePermissions() {
-        migrate(List.of("V004__operations_permissions.sql", "V005__framework_permissions.sql", "V007__session_permissions.sql", "V008__skill_import_permissions.sql", "V010__agent_stream_permissions.sql",
-                "V011__authorization_indexes.sql", "V013__agent_workbench_permissions.sql", "V015__agent_schedule_permissions.sql", "V017__agent_memory_permissions.sql", "V018__embed_agent_memory_menu.sql", "V019__general_user_profiles.sql", "V022__model_usage_permission.sql", "V024__payment_detail_permission.sql", "V026__approval_permissions.sql", "V028__approval_design_menu.sql", "V030__approval_intake_permission.sql", "V032__approval_launch_menu.sql", "V034__personal_approval_menus.sql"));
+        migrate(MigrationCatalog.forPhase(MigrationCatalog.Phase.PERMISSIONS));
     }
 
-    private synchronized void migrate(List<String> migrations) {
+    private synchronized void migrate(List<MigrationCatalog.Script> migrations) {
         try (Connection connection = source.getConnection()) {
             boolean mysql =
                     connection
@@ -66,7 +60,7 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
                         }
                     }
                     if (!acquired)
-                        throw new IceeBootException(ResponseMessage.Agent.SCHEMA_LOCK_FAILED);
+                        throw new IceeBootException(ResponseMessage.Database.SCHEMA_LOCK_FAILED);
                 }
                 try (var statement = connection.createStatement()) {
                     statement.execute(
@@ -75,7 +69,10 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
                                 + " VARCHAR(64) NOT NULL,installed_at TIMESTAMP NOT NULL DEFAULT"
                                 + " CURRENT_TIMESTAMP)");
                 }
-                for (String migration : migrations) apply(connection, migration);
+                for (var migration : migrations) {
+                    log.debug("检查数据库迁移 {}", migration.name());
+                    apply(connection, migration);
+                }
             } finally {
                 if (acquired)
                     try (var s = connection.prepareStatement("SELECT RELEASE_LOCK(?)")) {
@@ -86,13 +83,14 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
         } catch (IceeBootException e) {
             throw e;
         } catch (Exception e) {
-            AgentDiagnostics.failure("schema", "MIGRATION", AgentDiagnostics.traceId(), e);
-            throw new IceeBootException(ResponseMessage.Agent.SCHEMA_MIGRATION_FAILED, e);
+            log.error("数据库迁移失败，异常类型 {}", e.getClass().getName());
+            throw new IceeBootException(ResponseMessage.Database.SCHEMA_MIGRATION_FAILED, e);
         }
     }
 
-    private void apply(Connection c, String name) throws Exception {
-        int version = Integer.parseInt(name.substring(1, 4));
+    private void apply(Connection c, MigrationCatalog.Script migration) throws Exception {
+        String name = migration.name();
+        int version = migration.version();
         String sql =
                 new ClassPathResource("db/agent/" + name)
                         .getContentAsString(StandardCharsets.UTF_8);
@@ -107,14 +105,14 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
             try (var rs = statement.executeQuery()) {
                 if (rs.next()) {
                     if (!checksum.equals(rs.getString(1)))
-                        throw new IceeBootException(ResponseMessage.Agent.SCHEMA_CHECKSUM_MISMATCH);
+                        throw new IceeBootException(ResponseMessage.Database.SCHEMA_CHECKSUM_MISMATCH);
                     return;
                 }
             }
         }
-        if (version == 1) verifyLegacyData(c);
+        if (migration.before() != null) migration.before().run(c);
         // V011 依赖基础 RBAC 表，必须在 DatabaseInitService 完成后执行，DDL 不包在事务里。
-        boolean transactional = !SCHEMA.contains(name) && version != 11;
+        boolean transactional = migration.transactional();
         if (transactional) c.setAutoCommit(false);
         try {
             for (String statement : sql.replaceAll("(?m)^--[^\n]*", "").split(";")) {
@@ -123,8 +121,7 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
                 ScriptUtils.executeSqlScript(
                         c, new ByteArrayResource((ddl + ";").getBytes(StandardCharsets.UTF_8)));
             }
-            if (version == 31) backfillApprovalNames(c, "published");
-            if (version == 35) backfillApprovalNames(c, "draft");
+            if (migration.after() != null) migration.after().run(c);
             try (var statement =
                     c.prepareStatement(
                             "INSERT INTO t_agent_schema_history(version,description,checksum)"
@@ -143,48 +140,6 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
         }
     }
 
-    private void backfillApprovalNames(Connection c, String snapshot) throws Exception {
-        var json = new com.fasterxml.jackson.databind.ObjectMapper();
-        String column = snapshot + "_name";
-        try (var select = c.prepareStatement("SELECT code," + snapshot + " FROM t_workflow_blueprint WHERE "
-                + snapshot + " IS NOT NULL AND " + column + "=''");
-             var rows = select.executeQuery();
-             var update = c.prepareStatement("UPDATE t_workflow_blueprint SET " + column + "=? WHERE code=? AND " + column + "=''")) {
-            while (rows.next()) {
-                update.setString(1, json.readTree(rows.getString(snapshot)).required("name").asText());
-                update.setString(2, rows.getString("code"));
-                update.executeUpdate();
-            }
-        }
-    }
-
-    private void verifyLegacyData(Connection c) throws SQLException {
-        String[][] pairs = {
-            {"ai_model_config", "t_agent_model"},
-            {"ai_capability", "t_agent_capability"},
-            {"ai_agent_definition", "t_agent_definition"},
-            {"ai_agent_release", "t_agent_release"},
-            {"ai_agent_run", "t_agent_run"},
-            {"ai_model_call", "t_agent_model_call"}
-        };
-        for (String[] pair : pairs) {
-            if (!hasColumn(c, pair[0], "id")) continue;
-            String query =
-                    hasColumn(c, pair[1], "id")
-                            ? "SELECT COUNT(*) FROM "
-                                    + pair[0]
-                                    + " s LEFT JOIN "
-                                    + pair[1]
-                                    + " t ON t.id=s.id WHERE t.id IS NULL"
-                            : "SELECT COUNT(*) FROM " + pair[0];
-            try (var statement = c.createStatement();
-                    var rs = statement.executeQuery(query)) {
-                if (rs.next() && rs.getLong(1) > 0)
-                    throw new IceeBootException(ResponseMessage.Agent.SCHEMA_LEGACY_DATA_PENDING);
-            }
-        }
-    }
-
     private boolean alreadyApplied(Connection c, String sql) throws SQLException {
         Matcher column =
                 Pattern.compile("(?is)^ALTER TABLE (\\w+) ADD COLUMN (\\w+) .*").matcher(sql);
@@ -196,7 +151,7 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
         return drop.matches() && !hasIndex(c, drop.group(1), drop.group(2));
     }
 
-    private boolean hasColumn(Connection c, String table, String name) throws SQLException {
+    static boolean hasColumn(Connection c, String table, String name) throws SQLException {
         for (String candidate : List.of(table, table.toUpperCase(Locale.ROOT)))
             try (var rs = c.getMetaData().getColumns(c.getCatalog(), null, candidate, null)) {
                 while (rs.next())

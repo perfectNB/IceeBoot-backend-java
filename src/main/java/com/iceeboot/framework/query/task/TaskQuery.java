@@ -1,4 +1,4 @@
-package com.iceeboot.framework.query.system;
+package com.iceeboot.framework.query.task;
 
 import com.iceeboot.common.core.domain.BaseQuery;
 import lombok.Data;

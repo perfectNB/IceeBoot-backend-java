@@ -1,6 +1,5 @@
-package com.iceeboot.common.service.pay.service.impl;
+package com.iceeboot.framework.service.pay.entitlement;
 
-import com.iceeboot.common.service.pay.service.AbstractPayService;
 import com.iceeboot.framework.entity.pay.PayRecordDO;
 import com.iceeboot.framework.mapper.pay.PayTermsMapper;
 import lombok.RequiredArgsConstructor;

@@ -1,4 +1,4 @@
-package com.iceeboot.common.service.pay.service;
+package com.iceeboot.framework.service.pay.entitlement;
 
 import com.iceeboot.framework.entity.pay.PayRecordDO;
 

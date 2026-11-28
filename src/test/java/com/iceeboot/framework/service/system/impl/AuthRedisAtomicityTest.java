@@ -73,6 +73,39 @@ class AuthRedisAtomicityTest {
     void store(String token) { ReflectionTestUtils.invokeMethod(service, "storeRefreshToken", 7L, token); }
     String pointer() { return (String) redis.opsForValue().get(CacheConstants.Auth.USER_REFRESH_TOKEN+7L); }
 
+    @Test
+    void invalidationDuringColdLoadDiscardsOldRouteSnapshotAcrossNodes() throws Exception {
+        var loading = new CountDownLatch(1);
+        var committed = new CountDownLatch(1);
+        var mapper = mock(com.iceeboot.framework.mapper.system.SysPermissionMapper.class);
+        var previous = new com.iceeboot.framework.entity.system.PermissionDO();
+        previous.setCode("old"); previous.setPath("/sample"); previous.setMethod("GET");
+        var current = new com.iceeboot.framework.entity.system.PermissionDO();
+        current.setCode("new"); current.setPath("/sample"); current.setMethod("GET");
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            loading.countDown();
+            assertThat(committed.await(5, TimeUnit.SECONDS)).isTrue();
+            return List.of(previous);
+        }).thenReturn(List.of(current));
+        var reader = new AuthCacheServiceImpl(redis, null, mapper, null, null, null, null);
+        var writer = new AuthCacheServiceImpl(redis, null, mapper, null, null, null, null);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Future<List<String>> result = executor.submit(() -> reader.getUrlPermissions("/sample", "GET"));
+            try {
+                if (!loading.await(5, TimeUnit.SECONDS)) {
+                    result.get(1, TimeUnit.SECONDS);
+                    fail("旧路由快照未从数据库加载");
+                }
+                writer.clearUrlPermissionCache();
+            } finally {
+                committed.countDown();
+            }
+            assertThat(result.get(5, TimeUnit.SECONDS)).containsExactly("new");
+        }
+        assertThat(writer.getUrlPermissions("/sample", "GET")).containsExactly("new");
+        verify(mapper, times(2)).selectList(any());
+    }
+
     @Test void replacementUsesExistingJsonFormatAndRemovesOldRefreshAndConsumedKeys() {
         store("old-fixture");
         redis.opsForValue().set(CacheConstants.Auth.REFRESH_TOKEN_CONSUMED+"old-fixture", "1");

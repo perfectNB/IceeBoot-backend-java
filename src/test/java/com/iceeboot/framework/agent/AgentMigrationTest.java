@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
-import com.iceeboot.framework.service.database.AgentSchemaMigrationService;
+import com.iceeboot.framework.service.database.SchemaMigrationService;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,7 +23,7 @@ class AgentMigrationTest {
     void existingDraftNamesAreSearchableAfterUpgrade() {
         var source = source();
         var jdbc = new JdbcTemplate(source);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         jdbc.update("DELETE FROM t_agent_schema_history WHERE version=35");
         jdbc.update("INSERT INTO t_workflow_blueprint(code,revision,version,draft) VALUES(?,1,0,?)",
@@ -37,7 +37,7 @@ class AgentMigrationTest {
     void freshAndRepeatedMigrationCreateVersionedSchemaAndRejectModifiedHistory() {
         var source = source();
         var jdbc = new JdbcTemplate(source);
-        var migrations = new AgentSchemaMigrationService(source);
+        var migrations = new SchemaMigrationService(source);
         migrations.migrateSchema();
         migrations.migrateSchema();
         assertThat(
@@ -48,7 +48,7 @@ class AgentMigrationTest {
         jdbc.update("UPDATE t_agent_schema_history SET checksum='tampered' WHERE version=1");
         assertThatThrownBy(migrations::migrateSchema)
                 .isInstanceOf(IceeBootException.class)
-                .hasMessage(ResponseMessage.Agent.SCHEMA_CHECKSUM_MISMATCH);
+                .hasMessage(ResponseMessage.Database.SCHEMA_CHECKSUM_MISMATCH);
     }
 
     @Test
@@ -61,7 +61,7 @@ class AgentMigrationTest {
         jdbc.execute(
                 "ALTER TABLE t_agent_run ADD COLUMN cancel_requested BOOLEAN NOT NULL DEFAULT"
                         + " FALSE");
-        new AgentSchemaMigrationService(source).migrateSchema();
+        new SchemaMigrationService(source).migrateSchema();
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_agent_schema_history", Integer.class))
@@ -75,7 +75,7 @@ class AgentMigrationTest {
         var jdbc = new JdbcTemplate(source);
         jdbc.execute("CREATE TABLE ai_model_config(id BIGINT PRIMARY KEY)");
         jdbc.update("INSERT INTO ai_model_config VALUES(1)");
-        assertThatThrownBy(() -> new AgentSchemaMigrationService(source).migrateSchema())
+        assertThatThrownBy(() -> new SchemaMigrationService(source).migrateSchema())
                 .isInstanceOf(IceeBootException.class)
                 .hasMessage(ResponseMessage.Agent.SCHEMA_LEGACY_DATA_PENDING);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_model_config", Integer.class))

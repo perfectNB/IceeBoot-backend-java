@@ -209,7 +209,7 @@ class CapabilityRuntimeTest {
                                 }));
         var factory =
                 new HarnessRuntimeFactory(
-                        models, f.properties, f.secrets, f.store, mock(ISysUserService.class), f.conversations());
+                        models, f.properties, f.secrets, f.store, mock(ISysUserService.class), f.conversations(), f.memoryTurns());
         var service =
                 new com.iceeboot.framework.service.agent.impl.AgentExecutionServiceImpl(
                         f.store,

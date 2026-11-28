@@ -6,7 +6,10 @@ import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.config.agent.AgentProperties;
 import com.iceeboot.framework.enums.agent.*;
 import com.iceeboot.framework.model.agent.*;
+import com.iceeboot.framework.service.agent.IAgentConversationService;
 import com.iceeboot.framework.service.agent.IAgentPersistenceService;
+import com.iceeboot.framework.service.agent.memory.MemoryTurnService;
+import lombok.RequiredArgsConstructor;
 import com.iceeboot.framework.service.agent.security.AgentSecrets;
 import com.iceeboot.framework.service.system.ISysUserService;
 
@@ -33,27 +36,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** 参考 Swarm 的配置装配边界，业务数据不进入框架包，也不覆盖 SDK 内核类。 */
 @Component
+@RequiredArgsConstructor
 public class HarnessRuntimeFactory {
     private final AgentModelFactory models;
     private final AgentProperties properties;
     private final AgentSecrets secrets;
     private final IAgentPersistenceService store;
     private final ISysUserService users;
-    private final com.iceeboot.framework.service.agent.IAgentConversationService conversations;
-
-    public HarnessRuntimeFactory(
-            AgentModelFactory models,
-            AgentProperties properties,
-            AgentSecrets secrets,
-            IAgentPersistenceService store,
-            ISysUserService users, com.iceeboot.framework.service.agent.IAgentConversationService conversations) {
-        this.models = models;
-        this.properties = properties;
-        this.secrets = secrets;
-        this.store = store;
-        this.users = users;
-        this.conversations = conversations;
-    }
+    private final IAgentConversationService conversations;
+    private final MemoryTurnService memoryTurns;
 
     public HarnessAgent create(
             PublishedAgent p,
@@ -191,8 +182,8 @@ public class HarnessRuntimeFactory {
                                             })));
         }
         DatabaseMemoryTools memory = null;
-        if (interactive && conversations.memoryEnabled(p, caller.userId())) {
-            memory = new DatabaseMemoryTools(conversations, p, caller.userId(), session, recorder, toolkit);
+        if (interactive && memoryTurns.enabled(p, caller.userId())) {
+            memory = new DatabaseMemoryTools(memoryTurns, p, caller.userId(), session, recorder, toolkit);
             recorder.memory(memory);
         }
         var permissions = PermissionContextState.builder().mode(PermissionMode.DONT_ASK);

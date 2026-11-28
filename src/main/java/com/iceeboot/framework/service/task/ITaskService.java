@@ -3,8 +3,10 @@ package com.iceeboot.framework.service.task;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.iceeboot.common.core.domain.PageResult;
 import com.iceeboot.framework.dto.create.task.TaskDTO;
+import com.iceeboot.framework.dto.update.task.TaskUpdateDTO;
 import com.iceeboot.framework.entity.task.TaskDO;
-import com.iceeboot.framework.query.system.TaskQuery;
+import com.iceeboot.framework.query.task.TaskQuery;
+import com.iceeboot.framework.vo.task.TaskVO;
 
 import java.util.List;
 
@@ -22,7 +24,11 @@ public interface ITaskService extends IService<TaskDO> {
      * @param query 查询条件
      * @return 分页结果
      */
-    PageResult<TaskDO> getTaskPage(TaskQuery query);
+    PageResult<TaskVO> getTaskPage(TaskQuery query);
+
+    TaskVO getTaskDetail(String id);
+
+    TaskVO updateTask(Long id, TaskUpdateDTO task);
 
     /**
      * 创建任务

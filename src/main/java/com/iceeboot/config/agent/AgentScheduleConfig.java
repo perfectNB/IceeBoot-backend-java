@@ -1,5 +1,6 @@
 package com.iceeboot.config.agent;
 
+import com.iceeboot.framework.job.AgentRunRecoveryJob;
 import com.iceeboot.framework.job.MemoryExtractionJob;
 
 import com.iceeboot.framework.job.AgentScheduleDispatchJob;
@@ -35,25 +36,23 @@ public class AgentScheduleConfig {
         @EventListener(ApplicationReadyEvent.class)
         public void start() {
             try {
-                JobKey key = JobKey.jobKey("agent-schedule-dispatch", "agent-system");
-                JobKey memoryKey = JobKey.jobKey("agent-memory-extraction", "agent-system");
-                if (!scheduler.checkExists(memoryKey)) {
-                    scheduler.scheduleJob(JobBuilder.newJob(MemoryExtractionJob.class)
-                                    .withIdentity(memoryKey).build(),
-                            TriggerBuilder.newTrigger().withIdentity("agent-memory-scan", "agent-system")
-                                    .withSchedule(SimpleScheduleBuilder.simpleSchedule().withIntervalInSeconds(3)
-                                            .repeatForever().withMisfireHandlingInstructionNextWithExistingCount())
-                                    .startNow().build());
-                }
-                if (scheduler.checkExists(key)) return;
-                scheduler.scheduleJob(JobBuilder.newJob(AgentScheduleDispatchJob.class).withIdentity(key).build(),
-                        TriggerBuilder.newTrigger().withIdentity("agent-schedule-scan", "agent-system")
-                                .withSchedule(SimpleScheduleBuilder.simpleSchedule().withIntervalInSeconds(10)
-                                        .repeatForever().withMisfireHandlingInstructionNextWithExistingCount())
-                                .startNow().build());
+                register("agent-memory-extraction", "agent-memory-scan", MemoryExtractionJob.class, 3);
+                register("agent-schedule-dispatch", "agent-schedule-scan", AgentScheduleDispatchJob.class, 10);
+                register("agent-run-recovery", "agent-run-recovery-scan", AgentRunRecoveryJob.class, 30);
             } catch (SchedulerException error) {
                 throw new IceeBootException(ResponseMessage.Agent.SCHEDULE_START_FAILED, error);
             }
+        }
+
+        private void register(String jobName, String triggerName, Class<? extends Job> jobType,
+                              int intervalSeconds) throws SchedulerException {
+            JobKey key = JobKey.jobKey(jobName, "agent-system");
+            if (scheduler.checkExists(key)) return;
+            scheduler.scheduleJob(JobBuilder.newJob(jobType).withIdentity(key).build(),
+                    TriggerBuilder.newTrigger().withIdentity(triggerName, "agent-system")
+                            .withSchedule(SimpleScheduleBuilder.simpleSchedule().withIntervalInSeconds(intervalSeconds)
+                                    .repeatForever().withMisfireHandlingInstructionNextWithExistingCount())
+                            .startNow().build());
         }
     }
 }

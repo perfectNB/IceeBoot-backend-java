@@ -282,14 +282,14 @@ public class SysMenuServiceImpl extends ServiceImpl<SysMenuMapper, MenuDO> imple
 
     @Override
     public List<MenuDO> getMenusByUserId(Long userId) {
-        // 简化实现，实际应该通过用户角色菜单关联查询
-        return this.list();
+        if (userId == null) return List.of();
+        return baseMapper.selectAuthorizedByUserId(userId, "superAdmin");
     }
 
     @Override
     public List<MenuDO> getMenusByRoleId(Long roleId) {
-        // 简化实现，实际应该通过角色菜单关联查询
-        return this.list();
+        if (roleId == null) return List.of();
+        return baseMapper.selectAuthorizedByRoleId(roleId, "superAdmin");
     }
 
     @Override

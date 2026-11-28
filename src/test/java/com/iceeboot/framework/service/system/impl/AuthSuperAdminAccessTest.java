@@ -43,6 +43,7 @@ class AuthSuperAdminAccessTest {
     private AuthCacheServiceImpl service;
     private RedisTemplate<String, Object> redis;
     private SysPermissionMapper permissionMapper;
+    private SysMenuMapper menuMapper;
     private final Map<String, Object> cache = new HashMap<>();
     private final QueryCounter queryCounter = new QueryCounter();
 
@@ -79,7 +80,8 @@ class AuthSuperAdminAccessTest {
             cache.put(invocation.getArgument(0), invocation.getArgument(1));
             return null;
         }).when(values).set(anyString(), any());
-        service = new AuthCacheServiceImpl(redis, sql.getMapper(SysMenuMapper.class),
+        menuMapper = sql.getMapper(SysMenuMapper.class);
+        service = new AuthCacheServiceImpl(redis, menuMapper,
                 sql.getMapper(SysPermissionMapper.class), sql.getMapper(SysRoleMapper.class),
                 sql.getMapper(SysUserRoleMapper.class), sql.getMapper(SysRoleMenuMapper.class),
                 sql.getMapper(SysRolePermissionMapper.class));
@@ -118,6 +120,27 @@ class AuthSuperAdminAccessTest {
         assertThat(service.hasUserPermissions(7L, List.of("example:read"), false)).isTrue();
         assertThat(service.hasUserPermissions(7L, List.of("EXAMPLE:READ"), false)).isFalse();
         assertThat(service.hasUserPermissions(7L, List.of("example:read", "EXAMPLE:READ"), true)).isFalse();
+    }
+
+    @Test
+    void menuServiceReturnsOnlyActiveAssignmentsForTheRequestedUserOrRole() {
+        assignRole("admin");
+        jdbc.update("INSERT INTO t_role(id,name,code,status,sort,del_flag) VALUES(43,'访客','visitor','active',2,0)");
+        jdbc.update("INSERT INTO t_user(id,username,status,del_flag) VALUES(8,'visitor','active',0)");
+        jdbc.update("INSERT INTO t_user_role(id,user_id,role_id,del_flag) VALUES(91,8,43,0)");
+        jdbc.update("INSERT INTO t_role_menu(id,role_id,menu_id,del_flag) VALUES"
+                + "(101,42,10,0),(102,43,11,0),(103,43,12,0)");
+        var menus = new SysMenuServiceImpl(service, null, redis);
+        ReflectionTestUtils.setField(menus, "baseMapper", menuMapper);
+        assertThat(menus.getMenusByRoleId(42L)).extracting(MenuDO::getId).containsExactly(10L);
+        assertThat(menus.getMenusByUserId(7L)).extracting(MenuDO::getId).containsExactly(10L);
+        assertThat(menus.getMenusByRoleId(43L)).extracting(MenuDO::getId).containsExactly(11L);
+        assertThat(menus.getMenusByUserId(8L)).extracting(MenuDO::getId).containsExactly(11L);
+        jdbc.update("UPDATE t_role SET code='superAdmin' WHERE id=42");
+        assertThat(menus.getMenusByRoleId(42L)).extracting(MenuDO::getId).containsExactly(10L, 11L);
+        jdbc.update("UPDATE t_role SET status='inactive' WHERE id=42");
+        assertThat(menus.getMenusByRoleId(42L)).isEmpty();
+        assertThat(menus.getMenusByUserId(7L)).isEmpty();
     }
 
     @Test

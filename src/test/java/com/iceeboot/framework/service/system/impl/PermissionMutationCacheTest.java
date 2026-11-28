@@ -2,7 +2,6 @@ package com.iceeboot.framework.service.system.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import com.iceeboot.common.constant.CacheConstants;
 import com.iceeboot.framework.dto.create.system.PermissionDTO;
 import com.iceeboot.framework.dto.update.system.PermissionUpdateDTO;
 import com.iceeboot.framework.entity.system.PermissionDO;
@@ -13,14 +12,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -50,15 +47,7 @@ class PermissionMutationCacheTest {
         factory.setConfiguration(config);
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(SysPermissionMapper.class);
         redis = mock(RedisTemplate.class);
-        ValueOperations<String, Object> values = mock(ValueOperations.class);
-        when(redis.opsForValue()).thenReturn(values);
-        var cached = new AtomicReference<Object>();
-        when(values.get(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY)).thenAnswer(call -> cached.get());
-        doAnswer(call -> { cached.set(call.getArgument(1)); return null; })
-                .when(values).set(eq(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY), any());
-        when(redis.delete(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY)).thenAnswer(call -> {
-            cached.set(null); return true;
-        });
+        RoutePermissionCacheFixture.install(redis, null);
         var rolePermissions = mock(ISysRolePermissionService.class);
         when(rolePermissions.getRoleIdsByPermissionId(anyLong())).thenReturn(List.of());
         service = new SysPermissionServiceImpl(rolePermissions, redis);

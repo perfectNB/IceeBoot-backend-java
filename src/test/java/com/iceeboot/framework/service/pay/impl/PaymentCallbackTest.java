@@ -3,9 +3,12 @@ package com.iceeboot.framework.service.pay.impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.iceeboot.common.constant.PaymentBusinessStatuses;
+import com.iceeboot.config.pay.MemberEntitlementConfig;
+import com.iceeboot.framework.mapper.pay.PayTermsMapper;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import com.iceeboot.common.service.pay.client.YunGouPayClient;
-import com.iceeboot.common.service.pay.factory.PayFactory;
-import com.iceeboot.common.service.pay.service.PayService;
+import com.iceeboot.framework.service.pay.entitlement.PayFactory;
+import com.iceeboot.framework.service.pay.entitlement.PayService;
 import com.iceeboot.framework.entity.pay.PayConfigDO;
 import com.iceeboot.framework.entity.pay.PayRecordDO;
 import com.iceeboot.framework.mapper.pay.PayRecordMapper;
@@ -152,11 +155,11 @@ class PaymentCallbackTest {
 
     @Test
     void officialNotificationMatchesChannelAmountAndTransactionBeforeGrant() {
-        var channel = com.iceeboot.framework.enums.pay.PaymentChannel.ALIPAY;
+        var channel = com.iceeboot.common.service.pay.PaymentChannel.ALIPAY;
         var notice = new com.iceeboot.common.service.pay.client.VerifiedPayment("order-fixture", "txn", 1250);
         terms.save(order().getId(), channel, "TEST_HOOK");
         assertThat(call(callback("1", "12.50", "merchant-fixture"))).isEqualTo("fail");
-        assertThatThrownBy(() -> service.confirmPayment(com.iceeboot.framework.enums.pay.PaymentChannel.WECHAT_NATIVE, notice))
+        assertThatThrownBy(() -> service.confirmPayment(com.iceeboot.common.service.pay.PaymentChannel.WECHAT_NATIVE, notice))
                 .hasMessageContaining("订单不符");
         var wrong = new com.iceeboot.common.service.pay.client.VerifiedPayment("order-fixture", "txn", 1249);
         assertThatThrownBy(() -> service.confirmPayment(channel, wrong)).hasMessageContaining("订单不符");
@@ -168,7 +171,16 @@ class PaymentCallbackTest {
 
     @Test
     void permanentMembershipPersistsOnlyOnceForThePaidOrder() {
-        PayService member = new PayFactory(terms).getStrategy("SPA_MEMBER");
+        PayService member;
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(PayTermsMapper.class, () -> terms);
+            context.register(MemberEntitlementConfig.class, PayFactory.class);
+            context.refresh();
+            var registry = context.getBean(PayFactory.class);
+            assertThat(registry.getAllStrategyCodes()).containsExactlyInAnyOrder(
+                    "ESSENTIAL_OIL_MEMBER", "MMK_MEMBER", "NINETY_EIGHT_MEMBER", "SCRUB_MEMBER", "SPA_MEMBER");
+            member = registry.getStrategy("SPA_MEMBER");
+        }
         member.execute(7L, order());
         member.execute(7L, order());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_pay_entitlement WHERE user_id=7 AND pay_code='SPA_MEMBER'",

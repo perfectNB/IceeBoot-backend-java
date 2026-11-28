@@ -10,14 +10,12 @@ import com.iceeboot.framework.mapper.system.SysPermissionMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 
 class AuthPermissionCacheFailureTest {
     @Test
     void databaseFailureCannotCreateAndCacheExamplePermissions() {
         RedisTemplate<String, Object> redis = mock(RedisTemplate.class);
-        ValueOperations<String, Object> values = mock(ValueOperations.class);
-        when(redis.opsForValue()).thenReturn(values);
+        RoutePermissionCacheFixture.install(redis, null);
         var mapper = mock(SysPermissionMapper.class);
         var failure = new DataAccessResourceFailureException("database unavailable");
         when(mapper.selectList(any())).thenThrow(failure);
@@ -25,7 +23,7 @@ class AuthPermissionCacheFailureTest {
         assertThatThrownBy(service::getAllUrlPermissions)
                 .isInstanceOf(AuthServiceUnavailableException.class)
                 .hasCause(failure);
-        verify(values, never()).set(eq(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY), any());
+        verify(redis, never()).multi();
     }
 
     @Test

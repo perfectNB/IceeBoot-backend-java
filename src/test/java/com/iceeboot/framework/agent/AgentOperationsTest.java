@@ -178,7 +178,7 @@ class AgentOperationsTest {
                                     f.properties,
                                     f.secrets,
                                     f.store,
-                                    mock(ISysUserService.class), f.conversations()),
+                                    mock(ISysUserService.class), f.conversations(), f.memoryTurns()),
                             models,
                             f.properties,
                             f.json,
@@ -287,11 +287,13 @@ class AgentOperationsTest {
                                 null));
         f.store.startRun("stale", "stale", "", p, "1", "[]");
         f.store.startRun("live", "live", "", p, "1", "[]");
-        f.jdbc.update(
-                "UPDATE t_agent_run SET heartbeat_at=? WHERE id='stale'",
-                java.time.LocalDateTime.now().minusHours(1));
         try (var control = new AgentRunControl(f.store, f.properties)) {
-            assertThat(control.recoverStale()).isEqualTo(1);
+            var recovery = new com.iceeboot.framework.job.AgentRunRecoveryJob(control);
+            recovery.execute(null);
+            assertThat(f.store.runDetail("stale").agents().getFirst().status()).isEqualTo("RUNNING");
+            f.jdbc.update("UPDATE t_agent_run SET heartbeat_at=? WHERE id='stale'",
+                    java.time.LocalDateTime.now().minusHours(1));
+            recovery.execute(null);
         }
         assertThat(f.store.runDetail("stale").agents().getFirst().status())
                 .isEqualTo("INTERRUPTED");

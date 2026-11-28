@@ -60,7 +60,7 @@ class AgentSandboxRuntimeTest {
         var p=f.publish(f.save("file_route",f.model().id(),List.of(),List.of(),List.of(),List.of(),true,template.id()));
         var models=mock(AgentModelFactory.class);when(models.options(any(),any())).thenReturn(GenerateOptions.builder().build());
         when(models.create(any(),any())).thenReturn(HarnessExecutionTest.model((messages,tools)->HarnessExecutionTest.text("unused",1,1)));
-        var factory=new HarnessRuntimeFactory(models,f.properties,f.secrets,f.store,mock(ISysUserService.class),f.conversations());
+        var factory=new HarnessRuntimeFactory(models,f.properties,f.secrets,f.store,mock(ISysUserService.class),f.conversations(), f.memoryTurns());
         var ctx=RuntimeContext.builder().userId("1").sessionId("file_session").build();
         String path=ToolResultFileStore.PATH+"test.txt";
         for(int i=0;i<2;i++) {
@@ -87,7 +87,7 @@ class AgentSandboxRuntimeTest {
         when(models.create(any(), any())).thenReturn(HarnessExecutionTest.model((messages, tools) -> rounds.getAndIncrement() == 0
                 ? HarnessExecutionTest.tool("list_files", Map.of("path", ".")) : checkedResult(f, messages)));
         var recorder = new RunRecorder(null, "", p, new Caller("1", "token"), f.store, new AtomicInteger(10));
-        var factory = new HarnessRuntimeFactory(models, f.properties, f.secrets, f.store, mock(ISysUserService.class), f.conversations());
+        var factory = new HarnessRuntimeFactory(models, f.properties, f.secrets, f.store, mock(ISysUserService.class), f.conversations(), f.memoryTurns());
         // 模拟修复前的旧会话，恢复上下文不能沿用错误的目录工具白名单。
         var legacyPermissions = io.agentscope.core.permission.PermissionContextState.builder().mode(io.agentscope.core.permission.PermissionMode.DONT_ASK)
                 .addAllowRule("list_directory",new io.agentscope.core.permission.PermissionRule("list_directory","",io.agentscope.core.permission.PermissionBehavior.ALLOW,"legacy")).build();

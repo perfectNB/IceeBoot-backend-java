@@ -129,7 +129,7 @@ WHERE username='admin' AND del_flag=0 AND status='active';
 
    ![角色权限配置中选择角色可使用的权限](docs/screenshots/role-permissions.png)
 
-**验收。** 检查新脚本位于 [db/agent](src/main/resources/db/agent)，并已加入 [迁移服务](src/main/java/com/iceeboot/framework/service/database/AgentSchemaMigrationService.java) 的对应清单。新增受保护接口还要更新 [接口权限目录](src/test/resources/rbac/permission-catalog.json)。在开发库启动服务后核对版本记录，重新登录管理员账号，从菜单打开页面并加载数据。再用未授权账号直接请求同一接口，验证业务响应拒绝访问。按钮变灰或菜单隐藏只能验证前端展示。[项目权限约定](docs/framework-permissions-20261111.md)
+**验收。** 检查新脚本位于 [db/agent](src/main/resources/db/agent)，并已加入 [迁移清单](src/main/java/com/iceeboot/framework/service/database/MigrationCatalog.java) 的对应清单。新增受保护接口还要更新 [接口权限目录](src/test/resources/rbac/permission-catalog.json)。在开发库启动服务后核对版本记录，重新登录管理员账号，从菜单打开页面并加载数据。再用未授权账号直接请求同一接口，验证业务响应拒绝访问。按钮变灰或菜单隐藏只能验证前端展示。[项目权限约定](docs/framework-permissions-20261111.md)
 
 <a id="e2b-setup"></a>
 ## 4. 接入云沙箱并登记模板

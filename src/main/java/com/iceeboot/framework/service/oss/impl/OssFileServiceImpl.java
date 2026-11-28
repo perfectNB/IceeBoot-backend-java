@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.constant.SystemConstants;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.common.service.oss.dto.OSSRequest;
@@ -34,6 +35,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -169,6 +172,7 @@ public class OssFileServiceImpl extends ServiceImpl<OssFileMapper, OssFileDO> im
                     .setObjectKey(fileName)
                     .setContent(file.getBytes())
                     .setContentType(file.getContentType())
+                    .setRegion(ossKey.getRegion())
                     .setEndpoint(ossKey.getEndpoint())
                     ;
 
@@ -228,6 +232,7 @@ public class OssFileServiceImpl extends ServiceImpl<OssFileMapper, OssFileDO> im
                 .setAccessKeySecret(ossKey.getAccessKeySecret())
                 .setBucketName(file.getBucketName())
                 .setObjectKey(file.getFileName())
+                .setRegion(ossKey.getRegion())
                 .setEndpoint(ossKey.getEndpoint())
                 .setOriginalFileName(file.getOriginalName())
                 ;
@@ -269,6 +274,7 @@ public class OssFileServiceImpl extends ServiceImpl<OssFileMapper, OssFileDO> im
                 .setAccessKeySecret(ossKey.getAccessKeySecret())
                 .setBucketName(file.getBucketName())
                 .setObjectKey(file.getFileName())
+                .setRegion(ossKey.getRegion())
                 .setEndpoint(ossKey.getEndpoint())
                 .setOriginalFileName(file.getOriginalName())
                 ;
@@ -284,45 +290,41 @@ public class OssFileServiceImpl extends ServiceImpl<OssFileMapper, OssFileDO> im
 
     @Override
     public Boolean deleteFile(List<Long> ids) {
-        for (Long id : ids) {
-            OssFileDO file = this.getById(id);
-            if (file == null) {
-                continue;
-            }
-
+        if (ids == null || ids.isEmpty() || ids.stream().anyMatch(java.util.Objects::isNull)) return false;
+        List<Long> failed = new ArrayList<>();
+        for (Long id : new LinkedHashSet<>(ids)) {
             try {
-                // 获取桶信息
-                OssBucketDO bucket = ossBucketService.getBucketByProviderAndName(file.getProvider(), file.getBucketName());
-                if (bucket != null) {
-                    // 获取密钥信息
-                    OssKeyVO ossKey = ossKeyService.getOssKeyById(bucket.getKeyId());
-                    if (ossKey != null) {
-                        // 获取OSS服务
-                        OSSService ossService = ossFactory.getService(file.getProvider());
-
-                        // 构建OSS请求
-                        OSSRequest ossRequest = new OSSRequest()
-                                .setAccessKeyId(ossKey.getAccessKeyId())
-                                .setAccessKeySecret(ossKey.getAccessKeySecret())
-                                .setBucketName(file.getBucketName())
-                                .setObjectKey(file.getFileName())
-                                .setEndpoint(ossKey.getEndpoint())
-                                ;
-
-                        // 删除OSS文件
-                        OSSResponse ossResponse = ossService.deleteFile(ossRequest).block();
-                        if (!Boolean.TRUE.equals(ossResponse.getSuccess())) {
-                            log.warn("OSS文件删除失败: {}", ossResponse.getErrorMessage());
-                        }
-                    }
+                OssFileDO file = getById(id);
+                if (file == null) continue; // 已删除的记录允许重试。
+                if (!deleteObject(file) || (!removeById(id) && getById(id) != null)) {
+                    failed.add(id);
                 }
-            } catch (Exception e) {
-                log.error("删除OSS文件异常: {}", e.getMessage(), e);
+            } catch (RuntimeException error) {
+                log.warn("删除 OSS 文件失败，保留记录供重试，id={}, errorType={}", id, error.getClass().getSimpleName());
+                failed.add(id);
             }
         }
+        if (!failed.isEmpty()) {
+            throw new IceeBootException(ResponseMessage.File.DELETE_RETRY_IDS.formatted(failed));
+        }
+        return true;
+    }
 
-        // 删除数据库记录
-        return this.removeByIds(ids);
+    private boolean deleteObject(OssFileDO file) {
+        OssBucketDO bucket = ossBucketService.getBucketByProviderAndName(file.getProvider(), file.getBucketName());
+        if (bucket == null) return false;
+        OssKeyVO key = ossKeyService.getOssKeyById(bucket.getKeyId());
+        if (key == null) return false;
+
+        OSSRequest request = new OSSRequest()
+                .setAccessKeyId(key.getAccessKeyId())
+                .setAccessKeySecret(key.getAccessKeySecret())
+                .setBucketName(file.getBucketName())
+                .setObjectKey(file.getFileName())
+                .setRegion(key.getRegion())
+                .setEndpoint(key.getEndpoint());
+        OSSResponse result = ossFactory.getService(file.getProvider()).deleteFile(request).block();
+        return result != null && Boolean.TRUE.equals(result.getSuccess());
     }
 
     @Override

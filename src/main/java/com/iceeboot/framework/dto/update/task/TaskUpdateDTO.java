@@ -1,7 +1,6 @@
 package com.iceeboot.framework.dto.update.task;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 /**
@@ -14,16 +13,13 @@ import lombok.Data;
 @Schema(description = "定时任务更新数据传输对象")
 public class TaskUpdateDTO {
 
-    @Schema(description = "任务名称", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank(message = "任务名称不能为空")
+    @Schema(description = "任务名称")
     private String name;
 
-    @Schema(description = "任务类名", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank(message = "任务类名不能为空")
+    @Schema(description = "任务类名")
     private String className;
 
-    @Schema(description = "Cron表达式", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank(message = "Cron表达式不能为空")
+    @Schema(description = "Cron表达式")
     private String cronExpression;
 
     @Schema(description = "任务状态：active-运行，inactive-停止")

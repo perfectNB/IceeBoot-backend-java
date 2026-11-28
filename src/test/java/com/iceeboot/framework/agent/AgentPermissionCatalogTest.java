@@ -88,7 +88,7 @@ class AgentPermissionCatalogTest {
             }
         }
         var versioned =
-                new com.iceeboot.framework.service.database.AgentSchemaMigrationService(source);
+                new com.iceeboot.framework.service.database.SchemaMigrationService(source);
         versioned.migrateSchema();
         versioned.migratePermissions();
         versioned.migratePermissions();

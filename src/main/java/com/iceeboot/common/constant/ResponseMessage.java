@@ -84,7 +84,16 @@ public class ResponseMessage {
         public static final String CREATE_FAIL = "创建失败";
     }
 
+    public static class Pay {
+        public static final String STRATEGY_CODE_REQUIRED = "策略编码不能为空";
+        public static final String STRATEGY_UNSUPPORTED = "不支持的支付策略: %s";
+    }
+
     public static class Task {
+        public static final String TASK_NOT_FOUND = "任务不存在";
+        public static final String TASK_NAME_REQUIRED = "任务名称不能为空";
+        public static final String TASK_NAME_EXISTS = "任务名称已存在";
+        public static final String TASK_STATUS_INVALID = "任务状态无效";
         public static final String TASK_CREATE_SUCCESS = "任务创建成功";
         public static final String TASK_CREATE_FAIL = "任务创建失败";
         public static final String TASK_UPDATE_SUCCESS = "任务更新成功";
@@ -93,6 +102,7 @@ public class ResponseMessage {
         public static final String TASK_DELETE_FAIL = "任务删除失败";
         public static final String TASK_EXECUTE_SUCCESS = "任务执行成功";
         public static final String TASK_EXECUTE_FAIL = "任务执行失败";
+        public static final String TASK_START_FAIL = "启动定时任务失败";
         public static final String TASK_STOP_SUCCESS = "任务停止成功";
         public static final String TASK_STOP_FAIL = "任务停止失败";
     }
@@ -104,6 +114,7 @@ public class ResponseMessage {
         public static final String FILE_DOWNLOAD_FAIL = "文件下载失败";
         public static final String FILE_DELETE_SUCCESS = "文件删除成功";
         public static final String FILE_DELETE_FAIL = "文件删除失败";
+        public static final String DELETE_RETRY_IDS = "以下文件删除未完成，可重试：%s";
     }
 
     public static class Data {
@@ -207,6 +218,7 @@ public class ResponseMessage {
 
 
     public static class WorkflowMessage {
+        public static final String MANAGED_TENANT = "请通过审批工作台处理此流程";
         public static final String PROCESS_DEFINITION_KEY_EMPTY = "流程定义Key不能为空";
         public static final String PROCESS_DEFINITION_ID_EMPTY = "流程定义ID不能为空";
         public static final String START_PROCESS_FAILED = "启动流程实例失败";
@@ -241,6 +253,14 @@ public class ResponseMessage {
 
     private ResponseMessage() {
         // 工具类，禁止实例化
+    }
+
+    /** 数据库版本升级。 */
+    public static final class Database {
+        private Database() {}
+        public static final String SCHEMA_MIGRATION_FAILED = "数据库升级失败，请检查迁移日志";
+        public static final String SCHEMA_CHECKSUM_MISMATCH = "已执行的数据库迁移内容发生变化";
+        public static final String SCHEMA_LOCK_FAILED = "获取数据库升级锁失败";
     }
 
     /** AgentScope 配置、资源管理和执行相关消息。 */
@@ -278,9 +298,6 @@ public class ResponseMessage {
         public static final String RUN_INTERRUPTED = "执行节点失去心跳，任务已中断";
         public static final String SCHEMA_LEGACY_DATA_PENDING = "检测到尚未迁移的旧 AgentScope 数据，请先执行历史数据迁移";
         public static final String EXECUTION_TIMED_OUT = "执行超时，任务已停止";
-        public static final String SCHEMA_MIGRATION_FAILED = "智能体数据库升级失败，请检查迁移日志";
-        public static final String SCHEMA_CHECKSUM_MISMATCH = "已执行的数据库迁移内容发生变化";
-        public static final String SCHEMA_LOCK_FAILED = "获取数据库升级锁失败";
         public static final String MODEL_PROVIDER_PROTOCOL_MISMATCH = "供应商与协议不匹配";
         public static final String MODEL_OPENAI_PROTOCOL_REQUIRED = "该供应商应使用 OpenAI 兼容协议";
         public static final String MODEL_RESPONSES_PROVIDER_UNSUPPORTED = "当前仅为 GPT 开放 Responses 协议";

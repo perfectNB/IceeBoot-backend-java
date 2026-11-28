@@ -21,7 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
-import com.iceeboot.framework.enums.pay.PaymentChannel;
+import com.iceeboot.common.service.pay.PaymentChannel;
 import java.util.List;
 
 /**

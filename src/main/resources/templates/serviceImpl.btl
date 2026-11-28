@@ -70,23 +70,23 @@ public class ${entityName}ServiceImpl extends ServiceImpl<${entityName}Mapper, $
         //     throw new IceeBootException("名称已存在");
         // }
 
-        ${entityName}DO ${lowerEntityName} = new ${entityName}DO();
-        BeanUtils.copyProperties(${lowerEntityName}UpdateDTO, ${lowerEntityName});
-        return this.updateById(${lowerEntityName});
+        ${entityName}DO entity = new ${entityName}DO();
+        BeanUtils.copyProperties(${lowerEntityName}UpdateDTO, entity);
+        return this.updateById(entity);
     }
 
     @Override
     public ${entityName}VO get${entityName}ById(Long id) {
-        ${entityName}DO ${lowerEntityName} = this.getById(id);
-        if (${lowerEntityName} == null) {
+        ${entityName}DO entity = this.getById(id);
+        if (entity == null) {
             return null;
         }
-        return toVO(${lowerEntityName});
+        return toVO(entity);
     }
 
-    private ${entityName}VO toVO(${entityName}DO ${lowerEntityName}) {
+    private ${entityName}VO toVO(${entityName}DO entity) {
         ${entityName}VO vo = new ${entityName}VO();
-        BeanUtils.copyProperties(${lowerEntityName}, vo);
+        BeanUtils.copyProperties(entity, vo);
         return vo;
     }
 

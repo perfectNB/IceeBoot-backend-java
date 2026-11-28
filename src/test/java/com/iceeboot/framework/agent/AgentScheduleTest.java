@@ -14,7 +14,7 @@ import com.iceeboot.framework.mapper.agent.*;
 import com.iceeboot.framework.service.agent.*;
 import com.iceeboot.framework.service.agent.impl.*;
 import com.iceeboot.framework.service.agent.schedule.*;
-import com.iceeboot.framework.service.database.AgentSchemaMigrationService;
+import com.iceeboot.framework.service.database.SchemaMigrationService;
 import org.junit.jupiter.api.*;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
@@ -43,7 +43,7 @@ class AgentScheduleTest {
         var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID()
                 + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000", "sa", "");
         jdbc = new JdbcTemplate(source);
-        new AgentSchemaMigrationService(source).migrateSchema();
+        new SchemaMigrationService(source).migrateSchema();
         var factory = new com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean();
         factory.setDataSource(source);
         var configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();

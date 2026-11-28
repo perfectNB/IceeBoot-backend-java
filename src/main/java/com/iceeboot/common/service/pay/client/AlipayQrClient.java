@@ -5,7 +5,7 @@ import com.alipay.api.domain.AlipayTradePrecreateModel;
 import com.alipay.api.internal.util.AlipaySignature;
 import com.alipay.api.request.AlipayTradePrecreateRequest;
 import com.iceeboot.common.exception.IceeBootException;
-import com.iceeboot.framework.enums.pay.PaymentChannel;
+import com.iceeboot.common.service.pay.PaymentChannel;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

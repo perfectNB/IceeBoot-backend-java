@@ -7,7 +7,7 @@
 package com.iceeboot.framework.service.pay.impl;
 
 import com.iceeboot.common.constant.ApplicationConstants;
-import com.iceeboot.framework.enums.pay.PaymentChannel;
+import com.iceeboot.common.service.pay.PaymentChannel;
 import com.iceeboot.framework.mapper.pay.PayTermsMapper;
 import com.iceeboot.common.service.pay.client.OfficialPayClient;
 import com.iceeboot.common.service.pay.client.VerifiedPayment;
@@ -23,8 +23,8 @@ import com.iceeboot.common.core.domain.PageResult;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.common.service.pay.client.YunGouCashierPayRequest;
 import com.iceeboot.common.service.pay.client.YunGouPayClient;
-import com.iceeboot.common.service.pay.factory.PayFactory;
-import com.iceeboot.common.service.pay.service.PayService;
+import com.iceeboot.framework.service.pay.entitlement.PayFactory;
+import com.iceeboot.framework.service.pay.entitlement.PayService;
 import com.iceeboot.common.utils.TokenUtils;
 import com.iceeboot.framework.entity.pay.PayConfigDO;
 import com.iceeboot.framework.entity.pay.PayRecordDO;

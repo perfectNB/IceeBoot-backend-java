@@ -3,32 +3,18 @@ package com.iceeboot.framework.service.system.impl;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.iceeboot.common.constant.CacheConstants;
 import com.iceeboot.framework.entity.system.PermissionDO;
 import com.iceeboot.framework.mapper.system.SysPermissionMapper;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 
 import java.util.*;
-import java.util.concurrent.atomic.AtomicReference;
 
 class AuthUrlPermissionTest {
     private static AuthCacheServiceImpl service(Map<String, List<String>> mapping) {
         RedisTemplate<String, Object> redis = mock(RedisTemplate.class);
-        ValueOperations<String, Object> values = mock(ValueOperations.class);
-        when(redis.opsForValue()).thenReturn(values);
-        var stored = new AtomicReference<Object>(mapping);
-        when(values.get(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY))
-                .thenAnswer(call -> stored.get());
-        doAnswer(
-                        call -> {
-                            stored.set(call.getArgument(1));
-                            return null;
-                        })
-                .when(values)
-                .set(eq(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY), any());
+        RoutePermissionCacheFixture.install(redis, mapping);
         return new AuthCacheServiceImpl(
                 redis, null, mock(SysPermissionMapper.class), null, null, null, null);
     }
@@ -90,18 +76,7 @@ class AuthUrlPermissionTest {
     @Test
     void oldUrlOnlyCacheIsRebuiltFromMethodAwareDatabaseRows() {
         RedisTemplate<String, Object> redis = mock(RedisTemplate.class);
-        ValueOperations<String, Object> values = mock(ValueOperations.class);
-        when(redis.opsForValue()).thenReturn(values);
-        var value = new AtomicReference<Object>(Map.of("/v1/models", List.of("stale:grant")));
-        when(values.get(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY))
-                .thenAnswer(call -> value.get());
-        doAnswer(
-                        call -> {
-                            value.set(call.getArgument(1));
-                            return null;
-                        })
-                .when(values)
-                .set(eq(CacheConstants.Auth.URL_PERMISSION_MAPPING_KEY), any());
+        RoutePermissionCacheFixture.install(redis, Map.of("/v1/models", List.of("stale:grant")));
         var read = new PermissionDO();
         read.setPath("/v1/models");
         read.setCode("model:read");

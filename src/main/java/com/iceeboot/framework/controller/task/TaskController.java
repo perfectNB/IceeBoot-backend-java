@@ -5,9 +5,10 @@ import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.core.domain.PageResult;
 import com.iceeboot.common.core.domain.R;
 import com.iceeboot.framework.dto.create.task.TaskDTO;
-import com.iceeboot.framework.entity.task.TaskDO;
-import com.iceeboot.framework.query.system.TaskQuery;
+import com.iceeboot.framework.dto.update.task.TaskUpdateDTO;
+import com.iceeboot.framework.query.task.TaskQuery;
 import com.iceeboot.framework.service.task.ITaskService;
+import com.iceeboot.framework.vo.task.TaskVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -33,18 +34,16 @@ public class TaskController {
     @Operation(summary = "分页查询任务列表", description = "根据条件分页查询任务列表")
     @GetMapping()
     @RequirePermission(dynamic = true)
-    public R<PageResult<TaskDO>> getTaskPage(TaskQuery query) {
-        PageResult<TaskDO> pageResult = taskService.getTaskPage(query);
-        return R.ok(pageResult);
+    public R<PageResult<TaskVO>> getTaskPage(TaskQuery query) {
+        return R.ok(taskService.getTaskPage(query));
     }
 
 
     @Operation(summary = "查询任务详情", description = "根据ID查询任务详情")
     @GetMapping("/{id}")
     @RequirePermission(dynamic = true)
-    public R<TaskDO> getTaskById(@PathVariable("id") String id) {
-        TaskDO task = taskService.getById(id);
-        return R.ok(task);
+    public R<TaskVO> getTaskById(@PathVariable("id") String id) {
+        return R.ok(taskService.getTaskDetail(id));
     }
 
 
@@ -60,9 +59,8 @@ public class TaskController {
     @Operation(summary = "更新任务", description = "更新定时任务信息")
     @PutMapping("/{id}")
     @RequirePermission(dynamic = true)
-    public R<TaskDO> updateTask(@PathVariable("id") Long id, @RequestBody TaskDO task) {
-        TaskDO result = taskService.updateTask(id, task);
-        return R.ok(result);
+    public R<TaskVO> updateTask(@PathVariable("id") Long id, @Validated @RequestBody TaskUpdateDTO task) {
+        return R.ok(taskService.updateTask(id, task));
     }
 
 

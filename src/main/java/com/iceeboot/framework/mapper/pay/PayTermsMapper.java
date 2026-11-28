@@ -1,7 +1,7 @@
 package com.iceeboot.framework.mapper.pay;
 
 import org.apache.ibatis.annotations.*;
-import com.iceeboot.framework.enums.pay.PaymentChannel;
+import com.iceeboot.common.service.pay.PaymentChannel;
 
 /** 下单时冻结渠道及权益，旧订单继续走原有收银台。 */
 @Mapper

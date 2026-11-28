@@ -2,6 +2,8 @@ package com.iceeboot.framework.service.task;
 
 import com.iceeboot.framework.entity.task.TaskDO;
 import com.iceeboot.framework.service.task.impl.TaskServiceImpl;
+import com.iceeboot.framework.mapper.task.TaskMapper;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.*;
 import org.quartz.*;
 import org.quartz.impl.StdSchedulerFactory;
@@ -13,6 +15,7 @@ import static org.mockito.Mockito.*;
 public class TaskServiceSchedulerTest {
     Scheduler scheduler;
     TaskServiceImpl service;
+    TaskMapper mapper = mock(TaskMapper.class);
     public static class CountingJob implements Job {
         static volatile CountDownLatch executed;
         public void execute(JobExecutionContext context) { if(executed!=null) executed.countDown(); }
@@ -24,6 +27,7 @@ public class TaskServiceSchedulerTest {
         properties.setProperty("org.quartz.jobStore.class","org.quartz.simpl.RAMJobStore");
         scheduler=new StdSchedulerFactory(properties).getScheduler();
         service=spy(new TaskServiceImpl(scheduler));
+        ReflectionTestUtils.setField(service, "baseMapper", mapper);
         doReturn(0L).when(service).count(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
         doReturn(true).when(service).save(any(TaskDO.class));
         doReturn(true).when(service).updateById(any(TaskDO.class));
@@ -36,7 +40,7 @@ public class TaskServiceSchedulerTest {
     }
     void existing(TaskDO task) throws Exception {
         TaskDO saved=new TaskDO();org.springframework.beans.BeanUtils.copyProperties(task,saved);
-        doReturn(saved).when(service).getById(task.getId());
+        doReturn(saved).when(mapper).lockById(task.getId());
         scheduler.scheduleJob(JobBuilder.newJob(CountingJob.class).withIdentity(task.getName()).build(),
                 TriggerBuilder.newTrigger().withIdentity(task.getName()+"_trigger")
                     .withSchedule(CronScheduleBuilder.cronSchedule(task.getCronExpression())).build());
@@ -51,7 +55,7 @@ public class TaskServiceSchedulerTest {
     }
     @Test void startingADatabaseTaskWhoseQuartzJobIsMissingActuallyCreatesAndExecutesIt() throws Exception {
         TaskDO task=task("sampleTask","inactive");
-        doReturn(task).when(service).getById("1");
+        doReturn(task).when(mapper).lockById("1");
         service.startTask("1");
         assertThat(scheduler.checkExists(JobKey.jobKey(task.getName()))).isTrue();
         assertThat(task.getStatus()).isEqualTo("active");
@@ -98,7 +102,8 @@ public class TaskServiceSchedulerTest {
     @Test void aSchedulerNameCollisionDuringRegistrationCannotDeleteTheOtherJob() throws Exception {
         TaskDO original=task("source-archive","active");existing(original);
         scheduler=spy(scheduler);service=spy(new TaskServiceImpl(scheduler));
-        doReturn(original).when(service).getById(1L);
+        ReflectionTestUtils.setField(service, "baseMapper", mapper);
+        doReturn(original).when(mapper).lockById(1L);
         doReturn(0L).when(service).count(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
         doReturn(true).when(service).updateById(any(TaskDO.class));
         doAnswer(invocation -> {
@@ -114,7 +119,7 @@ public class TaskServiceSchedulerTest {
     }
     @Test void stoppingThenStartingDoesNotDuplicateTheTrigger() throws Exception {
         TaskDO task=task("sampleTask","active");existing(task);
-        doReturn(task).when(service).getById("1");
+        doReturn(task).when(mapper).lockById("1");
         service.stopTask("1");service.startTask("1");service.startTask("1");
         assertThat(scheduler.getTriggersOfJob(JobKey.jobKey(task.getName()))).hasSize(1);
         assertThat(scheduler.getTriggerState(TriggerKey.triggerKey(task.getName()+"_trigger"))).isEqualTo(Trigger.TriggerState.NORMAL);

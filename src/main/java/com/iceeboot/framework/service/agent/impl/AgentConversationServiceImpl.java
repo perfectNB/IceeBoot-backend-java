@@ -1,7 +1,5 @@
 package com.iceeboot.framework.service.agent.impl;
 
-import com.iceeboot.framework.model.agent.memory.MemoryData.Suggestion;
-import com.iceeboot.framework.service.agent.memory.MemoryTurnService;
 
 import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
@@ -22,7 +20,6 @@ import java.util.*;
 @RequiredArgsConstructor
 public class AgentConversationServiceImpl implements IAgentConversationService {
     private final AgentConversationMapper mapper;
-    private final MemoryTurnService memory;
     private final AgentProperties properties;
     private final com.fasterxml.jackson.databind.ObjectMapper json;
     private final com.iceeboot.framework.service.agent.security.AgentSecrets secrets;
@@ -107,21 +104,6 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
             mapper.insertMessage(message);
         }
     }
-    @Override
-    public boolean memoryEnabled(PublishedAgent release, String user) {
-        return memory.enabled(release, user);
-    }
-
-    @Override
-    public String readMemory(PublishedAgent release, String user) {
-        return memory.read(release, user);
-    }
-
-    @Override
-    public String updateMemory(PublishedAgent release, String user, String session, String run, Suggestion update) {
-        return memory.update(release, user, session, run, update);
-    }
-
     @Override
     public void finish(AgentSessionDO session,String run,String output,String status) {
         mapper.finish(session.getAgentId(),session.getUserId(),session.getSessionId(),run,output,status);

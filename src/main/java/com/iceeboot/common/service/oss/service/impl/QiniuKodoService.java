@@ -220,7 +220,12 @@ public class QiniuKodoService extends AbstractOSSService<Auth> {
         Configuration cfg = createConfiguration(request);
         BucketManager bucketManager = new BucketManager(client, cfg);
 
-        bucketManager.delete(request.getBucketName(), request.getObjectKey());
+        try {
+            bucketManager.delete(request.getBucketName(), request.getObjectKey());
+        } catch (QiniuException error) {
+            // 七牛 612 表示目标对象已不存在，删除重试可正常完成。
+            if (error.response == null || error.response.statusCode != 612) throw error;
+        }
 
         return OSSResponse.success()
                 .setBucketName(request.getBucketName())

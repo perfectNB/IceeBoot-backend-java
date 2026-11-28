@@ -7,6 +7,7 @@ import com.iceeboot.framework.dto.create.workflow.ProcessStartDTO;
 import com.iceeboot.framework.dto.update.workflow.ProcessInstanceDeleteDTO;
 import com.iceeboot.framework.dto.update.workflow.TaskCompleteDTO;
 import com.iceeboot.framework.query.workflow.ProcessDefinitionQuery;
+import com.iceeboot.framework.vo.workflow.WorkflowViews.*;
 import com.iceeboot.framework.service.workflow.IWorkflowService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,7 +20,6 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * 工作流控制器
@@ -110,27 +110,24 @@ public class WorkflowController {
     @Operation(summary = "流程定义列表", description = "获取流程定义列表")
     @GetMapping("/definitions")
     @RequirePermission(dynamic = true)
-    public R<List<Map<String, Object>>> getDefinitions(ProcessDefinitionQuery query) {
-        List<Map<String, Object>> result = workflowService.getDefinitions(query);
-        return R.ok(result);
+    public R<List<Definition>> getDefinitions(ProcessDefinitionQuery query) {
+        return R.ok(workflowService.getDefinitions(query));
     }
 
     @Operation(summary = "部署流程定义", description = "上传BPMN文件部署流程")
     @PostMapping("/deploy")
     @RequirePermission(dynamic = true)
-    public R<Map<String, Object>> deployProcess(@ModelAttribute ProcessDeployDTO dto) {
-        Map<String, Object> result = workflowService.deployProcess(dto);
-        return R.ok(result);
+    public R<DeploymentResult> deployProcess(@ModelAttribute ProcessDeployDTO dto) {
+        return R.ok(workflowService.deployProcess(dto));
     }
 
     @Operation(summary = "更新流程定义", description = "上传BPMN文件更新流程定义")
     @PutMapping("/definitions/{definitionId}/redeploy")
     @RequirePermission(dynamic = true)
-    public R<Map<String, Object>> updateProcessDefinition(
+    public R<DeploymentResult> updateProcessDefinition(
             @PathVariable("definitionId") String definitionId,
             @ModelAttribute ProcessDeployDTO dto) {
-        Map<String, Object> result = workflowService.updateProcessDefinition(definitionId, dto);
-        return R.ok(result);
+        return R.ok(workflowService.updateProcessDefinition(definitionId, dto));
     }
 
     @Operation(summary = "删除流程定义", description = "删除指定流程定义")
@@ -154,28 +151,25 @@ public class WorkflowController {
     @Operation(summary = "获取流程定义图", description = "获取流程定义的图片Base64")
     @GetMapping("/definitions/{definitionId}/diagram")
     @RequirePermission(dynamic = true)
-    public R<Map<String, Object>> getDefinitionDiagram(@PathVariable("definitionId") String definitionId) {
-        Map<String, Object> result = workflowService.getDefinitionDiagram(definitionId);
-        return R.ok(result);
+    public R<Diagram> getDefinitionDiagram(@PathVariable("definitionId") String definitionId) {
+        return R.ok(workflowService.getDefinitionDiagram(definitionId));
     }
 
     @Operation(summary = "获取流程定义节点", description = "获取流程定义中所有节点与坐标")
     @GetMapping("/definitions/{definitionId}/nodes")
     @RequirePermission(dynamic = true)
-    public R<List<Map<String, Object>>> getDefinitionNodes(@PathVariable("definitionId") String definitionId) {
-        List<Map<String, Object>> nodes = workflowService.getDefinitionNodes(definitionId);
-        return R.ok(nodes);
+    public R<List<Node>> getDefinitionNodes(@PathVariable("definitionId") String definitionId) {
+        return R.ok(workflowService.getDefinitionNodes(definitionId));
     }
 
     @Operation(summary = "流程实例列表", description = "根据条件获取流程实例列表")
     @GetMapping("/process")
     @RequirePermission(dynamic = true)
-    public R<List<Map<String, Object>>> getProcessInstances(
+    public R<List<InstanceRow>> getProcessInstances(
             @RequestParam(value = "definitionKey", required = false) String definitionKey,
             @RequestParam(value = "businessKey", required = false) String businessKey,
             @RequestParam(value = "includeEnded", required = false) Boolean includeEnded) {
-        List<Map<String, Object>> result = workflowService.getProcessInstances(definitionKey, businessKey, includeEnded);
-        return R.ok(result);
+        return R.ok(workflowService.getProcessInstances(definitionKey, businessKey, includeEnded));
     }
 
     @Operation(summary = "获取流程实例", description = "根据流程实例ID获取流程实例")
@@ -188,25 +182,22 @@ public class WorkflowController {
     @Operation(summary = "获取流程实例节点", description = "获取流程实例节点状态与坐标")
     @GetMapping("/process/{processInstanceId}/nodes")
     @RequirePermission(dynamic = true)
-    public R<List<Map<String, Object>>> getProcessInstanceNodes(@PathVariable("processInstanceId") String processInstanceId) {
-        List<Map<String, Object>> nodes = workflowService.getProcessInstanceNodes(processInstanceId);
-        return R.ok(nodes);
+    public R<List<Node>> getProcessInstanceNodes(@PathVariable("processInstanceId") String processInstanceId) {
+        return R.ok(workflowService.getProcessInstanceNodes(processInstanceId));
     }
 
     @Operation(summary = "获取流程实例图", description = "获取流程实例的图片Base64（包含高亮节点）")
     @GetMapping("/process/{processInstanceId}/diagram")
     @RequirePermission(dynamic = true)
-    public R<Map<String, Object>> getProcessInstanceDiagram(@PathVariable("processInstanceId") String processInstanceId) {
-        Map<String, Object> result = workflowService.getProcessInstanceDiagram(processInstanceId);
-        return R.ok(result);
+    public R<Diagram> getProcessInstanceDiagram(@PathVariable("processInstanceId") String processInstanceId) {
+        return R.ok(workflowService.getProcessInstanceDiagram(processInstanceId));
     }
 
     @Operation(summary = "获取流程实例历史", description = "获取流程实例审批历史与意见")
     @GetMapping("/process/{processInstanceId}/history")
     @RequirePermission(dynamic = true)
-    public R<List<Map<String, Object>>> getProcessInstanceHistory(@PathVariable("processInstanceId") String processInstanceId) {
-        List<Map<String, Object>> history = workflowService.getProcessInstanceHistory(processInstanceId);
-        return R.ok(history);
+    public R<List<HistoryRow>> getProcessInstanceHistory(@PathVariable("processInstanceId") String processInstanceId) {
+        return R.ok(workflowService.getProcessInstanceHistory(processInstanceId));
     }
 
     /**

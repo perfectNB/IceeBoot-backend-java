@@ -8,21 +8,18 @@ import com.iceeboot.framework.dto.create.workflow.ProcessStartDTO;
 import com.iceeboot.framework.dto.update.workflow.ProcessInstanceDeleteDTO;
 import com.iceeboot.framework.dto.update.workflow.TaskCompleteDTO;
 import com.iceeboot.framework.query.workflow.ProcessDefinitionQuery;
+import com.iceeboot.framework.vo.workflow.WorkflowViews.*;
 import com.iceeboot.framework.service.workflow.IWorkflowService;
+import com.iceeboot.framework.service.workflow.WorkflowDiagramService;
 import static com.iceeboot.framework.service.workflow.ApprovalEngine.TENANT;
+import static com.iceeboot.framework.service.workflow.ApprovalEngine.rejectManagedTenant;
 import com.iceeboot.framework.service.system.ISysUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.activiti.bpmn.model.BpmnModel;
-import org.activiti.bpmn.model.FlowElement;
-import org.activiti.bpmn.model.FlowNode;
-import org.activiti.bpmn.model.GraphicInfo;
-import org.activiti.bpmn.model.SequenceFlow;
 import org.activiti.engine.HistoryService;
 import org.activiti.engine.RepositoryService;
 import org.activiti.engine.RuntimeService;
 import org.activiti.engine.TaskService;
-import org.activiti.engine.history.HistoricActivityInstance;
 import org.activiti.engine.history.HistoricProcessInstance;
 import org.activiti.engine.impl.identity.Authentication;
 import com.iceeboot.framework.vo.workflow.ProcessInstanceVO;
@@ -33,14 +30,11 @@ import org.activiti.engine.repository.ProcessDefinition;
 import org.activiti.engine.runtime.ProcessInstance;
 import org.activiti.engine.task.Task;
 import org.activiti.engine.task.Comment;
-import org.activiti.image.ProcessDiagramGenerator;
-import org.activiti.image.impl.DefaultProcessDiagramGenerator;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,6 +58,7 @@ public class WorkflowServiceImpl implements IWorkflowService {
     private final HistoryService historyService;
     private final RepositoryService repositoryService;
     private final ISysUserService userService;
+    private final WorkflowDiagramService diagrams;
 
     @Override
     public ProcessInstance startProcess(String processDefinitionKey, Map<String, Object> variables) {
@@ -258,31 +253,21 @@ public class WorkflowServiceImpl implements IWorkflowService {
     }
 
     @Override
-    public List<Map<String, Object>> getDefinitions(ProcessDefinitionQuery query) {
+    public List<Definition> getDefinitions(ProcessDefinitionQuery query) {
         boolean latestOnly = query == null || query.getLatestOnly() == null || Boolean.TRUE.equals(query.getLatestOnly());
         List<ProcessDefinition> definitions = latestOnly
                 ? repositoryService.createProcessDefinitionQuery().latestVersion().orderByProcessDefinitionKey().asc().list()
                 : repositoryService.createProcessDefinitionQuery().orderByProcessDefinitionKey().asc().list();
-        List<Map<String, Object>> result = new ArrayList<>();
+        List<Definition> result = new ArrayList<>();
         for (ProcessDefinition definition : definitions) {
             if (TENANT.equals(definition.getTenantId())) continue;
-            Map<String, Object> item = new HashMap<>();
-            item.put(SystemConstants.WorkflowResponseKey.ID, definition.getId());
-            item.put(SystemConstants.WorkflowResponseKey.KEY, definition.getKey());
-            item.put(SystemConstants.WorkflowResponseKey.NAME, definition.getName());
-            item.put(SystemConstants.WorkflowResponseKey.VERSION, definition.getVersion());
-            item.put(SystemConstants.WorkflowResponseKey.CATEGORY, definition.getCategory());
-            item.put(SystemConstants.WorkflowResponseKey.DEPLOYMENT_ID, definition.getDeploymentId());
-            item.put(SystemConstants.WorkflowResponseKey.RESOURCE_NAME, definition.getResourceName());
-            item.put(SystemConstants.WorkflowResponseKey.DIAGRAM_RESOURCE_NAME, definition.getDiagramResourceName());
-            item.put(SystemConstants.WorkflowResponseKey.TENANT_ID, definition.getTenantId());
-            result.add(item);
+            result.add(Definition.from(definition));
         }
         return result;
     }
 
     @Override
-    public Map<String, Object> deployProcess(ProcessDeployDTO dto) {
+    public DeploymentResult deployProcess(ProcessDeployDTO dto) {
         if (dto == null || dto.getFile() == null || dto.getFile().isEmpty()) {
             throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_FILE_EMPTY);
         }
@@ -302,20 +287,14 @@ public class WorkflowServiceImpl implements IWorkflowService {
                     .tenantId(dto.getTenantId())
                     .addInputStream(fileName, dto.getFile().getInputStream())
                     .deploy();
-            Map<String, Object> result = new HashMap<>();
-            result.put(SystemConstants.WorkflowResponseKey.ID, deployment.getId());
-            result.put(SystemConstants.WorkflowResponseKey.NAME, deployment.getName());
-            result.put(SystemConstants.WorkflowResponseKey.CATEGORY, deployment.getCategory());
-            result.put(SystemConstants.WorkflowResponseKey.TENANT_ID, deployment.getTenantId());
-            result.put(SystemConstants.WorkflowResponseKey.DEPLOYMENT_TIME, deployment.getDeploymentTime());
-            return result;
+            return DeploymentResult.from(deployment);
         } catch (Exception e) {
             throw new IceeBootException(ResponseMessage.WorkflowMessage.DEPLOY_PROCESS_FAILED, e);
         }
     }
 
     @Override
-    public Map<String, Object> updateProcessDefinition(String definitionId, ProcessDeployDTO dto) {
+    public DeploymentResult updateProcessDefinition(String definitionId, ProcessDeployDTO dto) {
         if (definitionId == null || definitionId.isBlank()) {
             throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_ID_EMPTY);
         }
@@ -346,13 +325,7 @@ public class WorkflowServiceImpl implements IWorkflowService {
                     .tenantId(tenantId != null ? tenantId : definition.getTenantId())
                     .addInputStream(fileName, dto.getFile().getInputStream())
                     .deploy();
-            Map<String, Object> result = new HashMap<>();
-            result.put(SystemConstants.WorkflowResponseKey.ID, deployment.getId());
-            result.put(SystemConstants.WorkflowResponseKey.NAME, deployment.getName());
-            result.put(SystemConstants.WorkflowResponseKey.CATEGORY, deployment.getCategory());
-            result.put(SystemConstants.WorkflowResponseKey.TENANT_ID, deployment.getTenantId());
-            result.put(SystemConstants.WorkflowResponseKey.DEPLOYMENT_TIME, deployment.getDeploymentTime());
-            return result;
+            return DeploymentResult.from(deployment);
         } catch (Exception e) {
             throw new IceeBootException(ResponseMessage.WorkflowMessage.UPDATE_PROCESS_DEFINITION_FAILED, e);
         }
@@ -395,96 +368,19 @@ public class WorkflowServiceImpl implements IWorkflowService {
     }
 
     @Override
-    public Map<String, Object> getDefinitionDiagram(String definitionId) {
-        ProcessDefinition definition = repositoryService.createProcessDefinitionQuery()
-                .processDefinitionId(definitionId)
-                .singleResult();
-        if (definition == null || TENANT.equals(definition.getTenantId())) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_NOT_EXIST);
-        }
-        String diagramResourceName = definition.getDiagramResourceName();
-        if (diagramResourceName != null) {
-            try (InputStream inputStream = repositoryService.getResourceAsStream(definition.getDeploymentId(), diagramResourceName)) {
-                if (inputStream != null) {
-                    return buildContentResult(inputStream, SystemConstants.WorkflowValue.CONTENT_TYPE_PNG);
-                }
-            } catch (Exception e) {
-                log.warn("读取流程定义图片失败，流程定义ID: {}", definitionId, e);
-            }
-        }
-        try {
-            return generateDiagramResult(definitionId);
-        } catch (Exception e) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.GET_DEFINITION_DIAGRAM_FAILED, e);
-        }
-    }
-
-    private Map<String, Object> generateDiagramResult(String definitionId) throws Exception {
-        BpmnModel model = repositoryService.getBpmnModel(definitionId);
-        if (model == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_NOT_EXIST);
-        }
-        ProcessDiagramGenerator diagramGenerator = new DefaultProcessDiagramGenerator();
-        InputStream diagramStream = diagramGenerator.generateDiagram(
-                model,
-                List.of(),
-                List.of(),
-                "Arial",
-                "Arial",
-                "Arial",
-                false,
-                null
-        );
-        if (diagramStream == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_DIAGRAM_NOT_EXIST);
-        }
-        try (InputStream inputStream = diagramStream) {
-            return buildContentResult(inputStream, SystemConstants.WorkflowValue.CONTENT_TYPE_PNG);
-        }
-    }
-
-    private Map<String, Object> buildContentResult(InputStream inputStream, String contentType) throws Exception {
-        String base64 = Base64.getEncoder().encodeToString(inputStream.readAllBytes());
-        Map<String, Object> result = new HashMap<>();
-        result.put(SystemConstants.WorkflowResponseKey.CONTENT_TYPE, contentType);
-        result.put(SystemConstants.WorkflowResponseKey.DATA, base64);
-        return result;
+    public Diagram getDefinitionDiagram(String definitionId) {
+        return diagrams.getDefinitionDiagram(definitionId);
     }
 
     @Override
-    public List<Map<String, Object>> getDefinitionNodes(String definitionId) {
-        var definition = repositoryService.createProcessDefinitionQuery().processDefinitionId(definitionId).singleResult();
-        if (definition == null) throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_NOT_EXIST);
-        rejectManagedTenant(definition.getTenantId());
-        BpmnModel model = repositoryService.getBpmnModel(definitionId);
-        if (model == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_NOT_EXIST);
-        }
-        List<Map<String, Object>> nodes = new ArrayList<>();
-        for (org.activiti.bpmn.model.Process process : model.getProcesses()) {
-            for (FlowElement element : process.getFlowElements()) {
-                GraphicInfo graphicInfo = model.getGraphicInfo(element.getId());
-                if (graphicInfo == null) {
-                    continue;
-                }
-                Map<String, Object> node = new HashMap<>();
-                node.put(SystemConstants.WorkflowResponseKey.ID, element.getId());
-                node.put(SystemConstants.WorkflowResponseKey.NAME, element.getName());
-                node.put(SystemConstants.WorkflowResponseKey.TYPE, element.getClass().getSimpleName());
-                node.put(SystemConstants.WorkflowResponseKey.X, graphicInfo.getX());
-                node.put(SystemConstants.WorkflowResponseKey.Y, graphicInfo.getY());
-                node.put(SystemConstants.WorkflowResponseKey.WIDTH, graphicInfo.getWidth());
-                node.put(SystemConstants.WorkflowResponseKey.HEIGHT, graphicInfo.getHeight());
-                nodes.add(node);
-            }
-        }
-        return nodes;
+    public List<Node> getDefinitionNodes(String definitionId) {
+        return diagrams.getDefinitionNodes(definitionId);
     }
 
     @Override
-    public List<Map<String, Object>> getProcessInstances(String definitionKey, String businessKey, Boolean includeEnded) {
+    public List<InstanceRow> getProcessInstances(String definitionKey, String businessKey, Boolean includeEnded) {
         try {
-            List<Map<String, Object>> result = new ArrayList<>();
+            List<InstanceRow> result = new ArrayList<>();
             var runtimeQuery = runtimeService.createProcessInstanceQuery();
             if (definitionKey != null && !definitionKey.isBlank()) {
                 runtimeQuery.processDefinitionKey(definitionKey);
@@ -495,15 +391,9 @@ public class WorkflowServiceImpl implements IWorkflowService {
             List<ProcessInstance> runningInstances = runtimeQuery.orderByProcessInstanceId().desc().list();
             for (ProcessInstance instance : runningInstances) {
                 if (TENANT.equals(instance.getTenantId())) continue;
-                Map<String, Object> item = new HashMap<>();
-                item.put(SystemConstants.WorkflowResponseKey.ID, instance.getId());
-                item.put(SystemConstants.WorkflowResponseKey.PROCESS_DEFINITION_ID, instance.getProcessDefinitionId());
-                item.put(SystemConstants.WorkflowResponseKey.KEY, instance.getProcessDefinitionKey());
-                item.put(SystemConstants.WorkflowResponseKey.NAME, instance.getName());
-                item.put(SystemConstants.WorkflowResponseKey.BUSINESS_KEY, instance.getBusinessKey());
-                item.put(SystemConstants.WorkflowResponseKey.START_TIME, instance.getStartTime());
-                item.put(SystemConstants.WorkflowResponseKey.STATUS, SystemConstants.WorkflowNodeStatus.ACTIVE);
-                result.add(item);
+                result.add(new InstanceRow(instance.getId(), instance.getProcessDefinitionId(),
+                        instance.getProcessDefinitionKey(), instance.getName(), instance.getBusinessKey(),
+                        instance.getStartTime(), null, SystemConstants.WorkflowNodeStatus.ACTIVE));
             }
             if (includeEnded != null && includeEnded) {
                 var historyQuery = historyService.createHistoricProcessInstanceQuery().finished();
@@ -516,16 +406,9 @@ public class WorkflowServiceImpl implements IWorkflowService {
                 List<HistoricProcessInstance> finishedInstances = historyQuery.orderByProcessInstanceEndTime().desc().list();
                 for (HistoricProcessInstance instance : finishedInstances) {
                     if (TENANT.equals(instance.getTenantId())) continue;
-                    Map<String, Object> item = new HashMap<>();
-                    item.put(SystemConstants.WorkflowResponseKey.ID, instance.getId());
-                    item.put(SystemConstants.WorkflowResponseKey.PROCESS_DEFINITION_ID, instance.getProcessDefinitionId());
-                    item.put(SystemConstants.WorkflowResponseKey.KEY, instance.getProcessDefinitionKey());
-                    item.put(SystemConstants.WorkflowResponseKey.NAME, instance.getName());
-                    item.put(SystemConstants.WorkflowResponseKey.BUSINESS_KEY, instance.getBusinessKey());
-                    item.put(SystemConstants.WorkflowResponseKey.START_TIME, instance.getStartTime());
-                    item.put(SystemConstants.WorkflowResponseKey.END_TIME, instance.getEndTime());
-                    item.put(SystemConstants.WorkflowResponseKey.STATUS, SystemConstants.WorkflowNodeStatus.COMPLETED);
-                    result.add(item);
+                    result.add(new InstanceRow(instance.getId(), instance.getProcessDefinitionId(),
+                            instance.getProcessDefinitionKey(), instance.getName(), instance.getBusinessKey(),
+                            instance.getStartTime(), instance.getEndTime(), SystemConstants.WorkflowNodeStatus.COMPLETED));
                 }
             }
             return result;
@@ -560,198 +443,49 @@ public class WorkflowServiceImpl implements IWorkflowService {
     }
 
     @Override
-    public List<Map<String, Object>> getProcessInstanceNodes(String processInstanceId) {
-        String definitionId = null;
-        ProcessInstance processInstance = runtimeService.createProcessInstanceQuery()
-                .processInstanceId(processInstanceId)
-                .singleResult();
-        if (processInstance != null) {
-            rejectManagedTenant(processInstance.getTenantId());
-            definitionId = processInstance.getProcessDefinitionId();
-        } else {
-            HistoricProcessInstance historicProcessInstance = historyService.createHistoricProcessInstanceQuery()
-                    .processInstanceId(processInstanceId)
-                    .singleResult();
-            if (historicProcessInstance != null) {
-                rejectManagedTenant(historicProcessInstance.getTenantId());
-                definitionId = historicProcessInstance.getProcessDefinitionId();
-            }
-        }
-        if (definitionId == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_INSTANCE_NOT_EXIST);
-        }
-        BpmnModel model = repositoryService.getBpmnModel(definitionId);
-        if (model == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_NOT_EXIST);
-        }
-        Set<String> activeIds = new HashSet<>();
-        if (processInstance != null) {
-            activeIds.addAll(runtimeService.getActiveActivityIds(processInstanceId));
-        }
-        List<HistoricActivityInstance> historicActivities = historyService.createHistoricActivityInstanceQuery()
-                .processInstanceId(processInstanceId)
-                .orderByHistoricActivityInstanceStartTime()
-                .asc()
-                .list();
-        Set<String> completedIds = new HashSet<>();
-        for (HistoricActivityInstance historicActivity : historicActivities) {
-            if (historicActivity.getEndTime() != null) {
-                completedIds.add(historicActivity.getActivityId());
-            }
-        }
-        List<Map<String, Object>> nodes = new ArrayList<>();
-        for (org.activiti.bpmn.model.Process process : model.getProcesses()) {
-            for (FlowElement element : process.getFlowElements()) {
-                GraphicInfo graphicInfo = model.getGraphicInfo(element.getId());
-                if (graphicInfo == null) {
-                    continue;
-                }
-                Map<String, Object> node = new HashMap<>();
-                node.put(SystemConstants.WorkflowResponseKey.ID, element.getId());
-                node.put(SystemConstants.WorkflowResponseKey.NAME, element.getName());
-                node.put(SystemConstants.WorkflowResponseKey.TYPE, element.getClass().getSimpleName());
-                node.put(SystemConstants.WorkflowResponseKey.X, graphicInfo.getX());
-                node.put(SystemConstants.WorkflowResponseKey.Y, graphicInfo.getY());
-                node.put(SystemConstants.WorkflowResponseKey.WIDTH, graphicInfo.getWidth());
-                node.put(SystemConstants.WorkflowResponseKey.HEIGHT, graphicInfo.getHeight());
-                String status = activeIds.contains(element.getId()) ? SystemConstants.WorkflowNodeStatus.ACTIVE
-                        : (completedIds.contains(element.getId()) ? SystemConstants.WorkflowNodeStatus.COMPLETED
-                        : SystemConstants.WorkflowNodeStatus.PENDING);
-                node.put(SystemConstants.WorkflowResponseKey.STATUS, status);
-                nodes.add(node);
-            }
-        }
-        return nodes;
+    public List<Node> getProcessInstanceNodes(String processInstanceId) {
+        return diagrams.getProcessInstanceNodes(processInstanceId);
     }
 
     @Override
-    public Map<String, Object> getProcessInstanceDiagram(String processInstanceId) {
-        String definitionId = null;
-        ProcessInstance processInstance = runtimeService.createProcessInstanceQuery()
-                .processInstanceId(processInstanceId)
-                .singleResult();
-        if (processInstance != null) {
-            rejectManagedTenant(processInstance.getTenantId());
-            definitionId = processInstance.getProcessDefinitionId();
-        } else {
-            HistoricProcessInstance historicProcessInstance = historyService.createHistoricProcessInstanceQuery()
-                    .processInstanceId(processInstanceId)
-                    .singleResult();
-            if (historicProcessInstance != null) {
-                rejectManagedTenant(historicProcessInstance.getTenantId());
-                definitionId = historicProcessInstance.getProcessDefinitionId();
-            }
-        }
-        if (definitionId == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_INSTANCE_NOT_EXIST);
-        }
-        BpmnModel model = repositoryService.getBpmnModel(definitionId);
-        if (model == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_NOT_EXIST);
-        }
-        Set<String> activeIds = new HashSet<>();
-        if (processInstance != null) {
-            activeIds.addAll(runtimeService.getActiveActivityIds(processInstanceId));
-        }
-        List<HistoricActivityInstance> historicActivities = historyService.createHistoricActivityInstanceQuery()
-                .processInstanceId(processInstanceId)
-                .orderByHistoricActivityInstanceStartTime()
-                .asc()
-                .list();
-        Set<String> completedIds = new HashSet<>();
-        for (HistoricActivityInstance historicActivity : historicActivities) {
-            if (historicActivity.getEndTime() != null) {
-                completedIds.add(historicActivity.getActivityId());
-            }
-        }
-        List<String> highlightedActivities = new ArrayList<>(completedIds);
-        highlightedActivities.addAll(activeIds);
-        List<String> highlightedFlows = getHighLightedFlows(model, historicActivities);
-        ProcessDiagramGenerator diagramGenerator = new DefaultProcessDiagramGenerator();
-        InputStream diagramStream = diagramGenerator.generateDiagram(
-                model,
-                highlightedActivities,
-                highlightedFlows,
-                "Arial",
-                "Arial",
-                "Arial",
-                false,
-                null
-        );
-        if (diagramStream == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_DIAGRAM_NOT_EXIST);
-        }
-        try (InputStream inputStream = diagramStream) {
-            return buildContentResult(inputStream, SystemConstants.WorkflowValue.CONTENT_TYPE_PNG);
-        } catch (Exception e) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.GET_DEFINITION_DIAGRAM_FAILED, e);
-        }
+    public Diagram getProcessInstanceDiagram(String processInstanceId) {
+        return diagrams.getProcessInstanceDiagram(processInstanceId);
     }
 
     @Override
-    public List<Map<String, Object>> getProcessInstanceHistory(String processInstanceId) {
+    public List<HistoryRow> getProcessInstanceHistory(String processInstanceId) {
         getInstanceDetail(processInstanceId);
-        List<Map<String, Object>> items = new ArrayList<>();
-        List<org.activiti.engine.history.HistoricTaskInstance> tasks = historyService.createHistoricTaskInstanceQuery()
+        return historyService.createHistoricTaskInstanceQuery()
                 .processInstanceId(processInstanceId)
-                .orderByHistoricTaskInstanceStartTime()
-                .asc()
-                .list();
-        for (org.activiti.engine.history.HistoricTaskInstance task : tasks) {
-            Map<String, Object> item = new HashMap<>();
-            item.put(SystemConstants.WorkflowResponseKey.ID, task.getId());
-            item.put(SystemConstants.WorkflowResponseKey.NAME, task.getName());
-            item.put(SystemConstants.WorkflowResponseKey.ASSIGNEE, task.getAssignee());
-            item.put(SystemConstants.WorkflowResponseKey.START_TIME, task.getStartTime());
-            item.put(SystemConstants.WorkflowResponseKey.END_TIME, task.getEndTime());
-            item.put(SystemConstants.WorkflowResponseKey.STATUS,
-                    task.getEndTime() == null ? SystemConstants.WorkflowNodeStatus.ACTIVE : SystemConstants.WorkflowNodeStatus.COMPLETED);
-            if (task.getAssignee() != null) {
-                Long assigneeId = parseUserId(task.getAssignee());
-                var assigneeUser = assigneeId == null ? userService.getUserByUsername(task.getAssignee()) : userService.getById(assigneeId);
-                if (assigneeUser != null) {
-                    item.put(SystemConstants.WorkflowResponseKey.ASSIGNEE_ID, assigneeUser.getId());
-                    String assigneeName = assigneeUser.getNickname();
-                    if (assigneeName == null || assigneeName.isBlank()) {
-                        assigneeName = assigneeUser.getUsername();
-                    }
-                    item.put(SystemConstants.WorkflowResponseKey.ASSIGNEE_NAME, assigneeName);
-                    item.put(SystemConstants.WorkflowResponseKey.ROLE_CODES, userService.getUserRoles(assigneeUser.getId()));
-                } else if (assigneeId != null) {
-                    item.put(SystemConstants.WorkflowResponseKey.ASSIGNEE_ID, assigneeId);
-                    item.put(SystemConstants.WorkflowResponseKey.ROLE_CODES, userService.getUserRoles(assigneeId));
-                }
-            }
-            List<Comment> comments = taskService.getTaskComments(task.getId());
-            if (comments != null && !comments.isEmpty()) {
-                List<Map<String, Object>> commentList = new ArrayList<>();
-                for (Comment comment : comments) {
-                    Map<String, Object> commentItem = new HashMap<>();
-                    commentItem.put(SystemConstants.WorkflowResponseKey.USER_ID, comment.getUserId());
-                    if (comment.getUserId() != null && !comment.getUserId().isBlank()) {
-                        Long commentUserId = parseUserId(comment.getUserId());
-                        var commentUser = commentUserId == null ? userService.getUserByUsername(comment.getUserId())
-                                : userService.getById(commentUserId);
-                        if (commentUser != null) {
-                            String commentUserName = commentUser.getNickname();
-                            if (commentUserName == null || commentUserName.isBlank()) {
-                                commentUserName = commentUser.getUsername();
-                            }
-                            commentItem.put(SystemConstants.WorkflowResponseKey.USER_NAME, commentUserName);
-                            commentItem.put(SystemConstants.WorkflowResponseKey.ROLE_CODES, userService.getUserRoles(commentUser.getId()));
-                        } else if (commentUserId != null) {
-                            commentItem.put(SystemConstants.WorkflowResponseKey.ROLE_CODES, userService.getUserRoles(commentUserId));
-                        }
-                    }
-                    commentItem.put(SystemConstants.WorkflowResponseKey.TIME, comment.getTime());
-                    commentItem.put(SystemConstants.WorkflowResponseKey.MESSAGE, comment.getFullMessage());
-                    commentList.add(commentItem);
-                }
-                item.put(SystemConstants.WorkflowResponseKey.COMMENTS, commentList);
-            }
-            items.add(item);
-        }
-        return items;
+                .orderByHistoricTaskInstanceStartTime().asc().list().stream()
+                .map(task -> {
+                    HistoryActor assignee = historyActor(task.getAssignee());
+                    List<Comment> comments = taskService.getTaskComments(task.getId());
+                    List<HistoryComment> details = comments == null || comments.isEmpty() ? null
+                            : comments.stream().map(this::historyComment).toList();
+                    String status = task.getEndTime() == null ? SystemConstants.WorkflowNodeStatus.ACTIVE
+                            : SystemConstants.WorkflowNodeStatus.COMPLETED;
+                    return new HistoryRow(task.getId(), task.getName(), task.getAssignee(), task.getStartTime(),
+                            task.getEndTime(), status, assignee.id(), assignee.name(), assignee.roles(), details);
+                }).toList();
+    }
+
+    private HistoryComment historyComment(Comment comment) {
+        HistoryActor author = historyActor(comment.getUserId());
+        return new HistoryComment(comment.getUserId(), comment.getTime(), comment.getFullMessage(),
+                author.name(), author.roles());
+    }
+
+    private record HistoryActor(Long id, String name, List<String> roles) {}
+
+    private HistoryActor historyActor(String assignee) {
+        if (assignee == null || assignee.isBlank()) return new HistoryActor(null, null, null);
+        Long id = parseUserId(assignee);
+        var user = id == null ? userService.getUserByUsername(assignee) : userService.getById(id);
+        if (user == null) return new HistoryActor(id, null, id == null ? null : userService.getUserRoles(id));
+        String name = user.getNickname();
+        if (name == null || name.isBlank()) name = user.getUsername();
+        return new HistoryActor(user.getId(), name, userService.getUserRoles(user.getId()));
     }
 
     @Override
@@ -797,10 +531,6 @@ public class WorkflowServiceImpl implements IWorkflowService {
             log.error("结束流程失败，流程实例ID: {}", processInstanceId, e);
             throw new IceeBootException(ResponseMessage.WorkflowMessage.END_PROCESS_FAILED, e);
         }
-    }
-
-    private static void rejectManagedTenant(String tenant) {
-        if (TENANT.equals(tenant)) throw new IceeBootException("请通过审批工作台处理此流程");
     }
 
     private void requireOwnTaskList(String requested, Long actor, String username) {
@@ -868,59 +598,5 @@ public class WorkflowServiceImpl implements IWorkflowService {
         } catch (Exception e) {
             return null;
         }
-    }
-
-    private List<String> getHighLightedFlows(BpmnModel model, List<HistoricActivityInstance> historicActivityInstances) {
-        List<String> highFlows = new ArrayList<>();
-        if (historicActivityInstances == null || historicActivityInstances.isEmpty()) {
-            return highFlows;
-        }
-        for (int i = 0; i < historicActivityInstances.size() - 1; i++) {
-            HistoricActivityInstance current = historicActivityInstances.get(i);
-            FlowNode currentNode = getFlowNode(model, current.getActivityId());
-            if (currentNode == null) {
-                continue;
-            }
-            List<SequenceFlow> outgoingFlows = currentNode.getOutgoingFlows();
-            if (outgoingFlows == null || outgoingFlows.isEmpty()) {
-                continue;
-            }
-            List<HistoricActivityInstance> sameStartTimeNodes = new ArrayList<>();
-            HistoricActivityInstance nextNode = historicActivityInstances.get(i + 1);
-            sameStartTimeNodes.add(nextNode);
-            for (int j = i + 1; j < historicActivityInstances.size() - 1; j++) {
-                HistoricActivityInstance node1 = historicActivityInstances.get(j);
-                HistoricActivityInstance node2 = historicActivityInstances.get(j + 1);
-                if (node1.getStartTime() != null && node2.getStartTime() != null
-                        && node1.getStartTime().equals(node2.getStartTime())) {
-                    sameStartTimeNodes.add(node2);
-                } else {
-                    break;
-                }
-            }
-            for (SequenceFlow sequenceFlow : outgoingFlows) {
-                String targetRef = sequenceFlow.getTargetRef();
-                for (HistoricActivityInstance candidate : sameStartTimeNodes) {
-                    if (candidate.getActivityId().equals(targetRef)) {
-                        highFlows.add(sequenceFlow.getId());
-                        break;
-                    }
-                }
-            }
-        }
-        return highFlows;
-    }
-
-    private FlowNode getFlowNode(BpmnModel model, String activityId) {
-        if (model == null || activityId == null) {
-            return null;
-        }
-        for (org.activiti.bpmn.model.Process process : model.getProcesses()) {
-            FlowElement element = process.getFlowElement(activityId, true);
-            if (element instanceof FlowNode flowNode) {
-                return flowNode;
-            }
-        }
-        return null;
     }
 }
