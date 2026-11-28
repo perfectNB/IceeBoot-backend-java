@@ -2,7 +2,8 @@ package com.iceeboot.framework.service.agent.memory;
 
 import com.iceeboot.framework.model.agent.PublishedAgent;
 
-import com.iceeboot.framework.entity.agent.*;
+import com.iceeboot.common.constant.ResponseMessage;
+import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.enums.agent.MemoryScope;
 import com.iceeboot.framework.mapper.agent.*;
 import com.iceeboot.framework.model.agent.memory.MemoryData.*;
@@ -18,11 +19,32 @@ public class MemoryTurnService {
     private static final int MAX_CONTEXT_CHARS = 6000;
     private final MemoryProfileService profiles;
     private final MemorySettingsService settings;
-    private final AgentMemoryJobMapper jobs;
+    private final MemoryChangeService changes;
     private final AgentConversationMapper messages;
     private final AgentJsonCodec json;
 
-    /** 每个根对话轮次只读一次。读权限与提议写入权限分别过滤。 */
+    public boolean enabled(PublishedAgent release, String user) {
+        long agent = release.agent().id();
+        for (Rule rule : release.memoryRules()) {
+            if (rule.enabled() && settings.rule(rule.scope(), agent).enabled()) return true;
+        }
+        if (!settings.rule(MemoryScope.USER, agent).enabled()) return false;
+        var grant = settings.grant(user, agent);
+        return !grant.readFields().isEmpty() || !grant.writeFields().isEmpty();
+    }
+
+    @Transactional
+    public String read(PublishedAgent release, String user) {
+        Turn turn = prepare(release, user);
+        var writable = new LinkedHashMap<MemoryScope, Object>();
+        for (Target t : turn.targets()) {
+            var fields = new TreeMap<>(t.rule().fields());
+            fields.keySet().retainAll(t.writable());
+            writable.put(t.rule().scope(), Map.of("fields", fields, "instructions", t.rule().prompt()));
+        }
+        return json.json(Map.of("values", turn.values(), "writable", writable));
+    }
+
     @Transactional
     public Turn prepare(PublishedAgent release, String user) {
         long agent = release.agent().id();
@@ -46,9 +68,9 @@ public class MemoryTurnService {
                 grantRevision = grant.revision();
             }
             if (readable.isEmpty() && writable.isEmpty()) continue;
-            var row = profiles.ensure(scope, agent, user);
-            if (!"ACTIVE".equals(row.getStatus())) continue;
-            Document doc = profiles.document(row);
+            var row = profiles.find(scope, agent, user);
+            if (row != null && !"ACTIVE".equals(row.getStatus())) continue;
+            Document doc = row == null ? new Document() : profiles.document(row);
             var values = new LinkedHashMap<>(doc.values());
             values.keySet().retainAll(readable);
             values.keySet().retainAll(rule.fields().keySet());
@@ -67,27 +89,28 @@ public class MemoryTurnService {
                 if (limited.isEmpty()) visible.remove(scope);
             }
             writable.removeAll(doc.forgotten());
-            if (!writable.isEmpty()) targets.add(new Target(rule, row.getId(), row.getRevision(),
-                    row.getForgetEpoch(), writable, grantRevision, live.revision()));
+            if (!writable.isEmpty()) targets.add(new Target(rule, row == null ? 0 : row.getId(), row == null ? 0 : row.getRevision(),
+                    row == null ? 0 : row.getForgetEpoch(), writable, grantRevision, live.revision()));
         }
-        return new Turn(visible.isEmpty() ? "" : json.json(visible), targets);
+        return new Turn(visible, targets);
     }
 
-    public void enqueue(AgentSessionDO session, String run, Turn turn) {
-        if (turn.targets().isEmpty() || jobs.exists(run) != 0) return;
-        var rows = messages.turn(session.getAgentId(), session.getUserId(), session.getSessionId(), run);
-        for (AgentMessageDO message : rows) {
-            if (!"user".equals(message.getRole())) continue;
-            var job = new MemoryJobDO();
-            job.setSourceRunId(run);
-            job.setSourceAgentId(session.getAgentId());
-            job.setSourceUserId(session.getUserId());
-            job.setSourceSessionId(session.getSessionId());
-            job.setSourceReleaseId(session.getReleaseId());
-            job.setPolicySnapshotCiphertext(profiles.encrypt(turn.targets()));
-            job.setRequestCiphertext(profiles.encrypt(new Source(message.getId(), message.getContent())));
-            jobs.insert(job, "MODEL_TURN", "PENDING");
-            return;
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public String update(PublishedAgent release, String user, String session, String run, Suggestion update) {
+        long agent = release.agent().id();
+        Target target = prepare(release, user).targets().stream()
+                .filter(t -> t.rule().scope() == update.scope() && t.writable().contains(update.field()))
+                .findFirst().orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.PERMISSION_DENIED));
+        var message = messages.turn(agent, user, session, run).stream()
+                .filter(row -> "user".equals(row.getRole())).findFirst()
+                .orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.PERMISSION_DENIED));
+        if (target.profileId() == 0) {
+            var row = profiles.ensure(update.scope(), agent, user);
+            MemorySettingsService.checkRevision(row.getRevision() == 1);
+            target = new Target(target.rule(), row.getId(), row.getRevision(), row.getForgetEpoch(),
+                    target.writable(), target.grantRevision(), target.policyRevision());
         }
+        return changes.applyToolUpdate(agent, user, session, release.releaseId(), run, target,
+                new Source(message.getId(), message.getContent()), update);
     }
 }

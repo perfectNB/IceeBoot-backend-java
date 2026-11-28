@@ -22,9 +22,7 @@ public final class MemoryData {
 
     public record Target(Rule rule, long profileId, long revision, long forgetEpoch,
                          Set<String> writable, long grantRevision, long policyRevision) {}
-    public record Turn(String context, List<Target> targets) {
-        public static final Turn EMPTY = new Turn("", List.of());
-    }
+    public record Turn(Map<MemoryScope, Map<String, String>> values, List<Target> targets) {}
 
     public record Source(long messageId, String text) {}
     public record Suggestion(MemoryScope scope, String field, String value, String quote) {}

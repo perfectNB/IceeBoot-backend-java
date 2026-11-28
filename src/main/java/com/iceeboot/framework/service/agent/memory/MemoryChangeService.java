@@ -91,6 +91,37 @@ public class MemoryChangeService {
         jobs.finish(jobId, epoch, "SUCCEEDED", 0, "");
     }
 
+    // 调用方持有事务，与旧任务和人工审核使用相同的锁顺序。
+    String applyToolUpdate(long agent, String user, String session, String release, String run,
+                           Target target, Source source, Suggestion update) {
+        var job = new MemoryJobDO();
+        var key = json.json(List.of(run, update.scope(), update.field(), update.value()));
+        job.setSourceRunId(UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
+        job.setSourceAgentId(agent);
+        job.setSourceUserId(user);
+        job.setSourceSessionId(session);
+        job.setSourceReleaseId(release);
+        var row = mapper.lockProfile(target.profileId());
+        if (!matches(row, target) || !authorizedAtWrite(job, target))
+            throw new IceeBootException(ResponseMessage.Agent.MEMORY_CHANGED);
+        if (jobs.exists(job.getSourceRunId()) != 0) return "该修改已处理";
+        Document doc = profiles.document(row);
+        if (!eligible(update, target, source, doc))
+            throw new IceeBootException(ResponseMessage.Agent.MEMORY_VALUE_INVALID);
+        job.setPolicySnapshotCiphertext(profiles.encrypt(List.of(target)));
+        job.setRequestCiphertext(profiles.encrypt(source));
+        jobs.insert(job, "MODEL_TURN", "SUCCEEDED");
+        var evidence = new Evidence(source.messageId(), update.quote());
+        var change = profiles.change(row, job.getId(), profiles.encrypt(Map.of(update.field(), update.value())),
+                profiles.encrypt(Map.of(update.field(), evidence)));
+        mapper.insertChange(change, "MODEL", user);
+        if (target.rule().reviewRequired()) return "已提交审核，尚未生效";
+        doc.values().put(update.field(), update.value());
+        doc.evidence().put(update.field(), evidence);
+        profiles.write(row, doc, false, change, user);
+        return "已保存";
+    }
+
     static boolean eligible(Suggestion item, Target target, Source source, Document doc) {
         if (item == null || item.scope() != target.rule().scope() || item.field() == null
                 || !target.writable().contains(item.field()) || doc.forgotten().contains(item.field())) return false;

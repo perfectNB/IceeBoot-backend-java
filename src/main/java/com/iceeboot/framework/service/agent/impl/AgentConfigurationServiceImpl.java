@@ -100,6 +100,8 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                                             "list_files",
                                             "glob_files",
                                             "grep_files",
+                                            "recall_memory",
+                                            "update_memory",
                                             "load_skill_through_path",
                                             "reset_tools",
                                             "generate_response",

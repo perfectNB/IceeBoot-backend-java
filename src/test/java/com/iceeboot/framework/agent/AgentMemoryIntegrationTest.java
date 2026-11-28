@@ -76,12 +76,51 @@ class AgentMemoryIntegrationTest {
         worker.poll();
     }
 
-    @Test void extractsOnceFromOriginalUserMessageAndRecallsAcrossSessionsOnlyForOwner() {
+    void update(MemoryScope scope, String field, String value, String quote, String session) {
+        var round = new java.util.concurrent.atomic.AtomicInteger();
+        when(models.create(any(), any())).thenReturn(HarnessExecutionTest.model((messages, tools) -> {
+            if (round.getAndIncrement() == 0) {
+                assertThat(tools).extracting(io.agentscope.core.model.ToolSchema::getName)
+                        .contains("recall_memory", "update_memory");
+                assertThat(messages).anyMatch(m -> m.getContentBlocks(io.agentscope.core.message.ToolResultBlock.class)
+                        .stream().anyMatch(r -> "recall_memory".equals(r.getName())));
+                return HarnessExecutionTest.tool("update_memory", Map.of("scope", scope.name(), "field", field,
+                        "value", value, "quote", quote));
+            }
+            return HarnessExecutionTest.text("收到", 3, 2);
+        }));
+        chat.invoke("memory", new InvokeRequest("请记住：" + quote, session), new Caller("7", "token"));
+        assertThat(round.get()).isGreaterThan(1);
+    }
+
+    // 模拟升级前已经排队的任务。
+    void legacyQueued(PublishedAgent release, String session, String input) {
+        chat(input, session);
+        var message = f.conversations().messages(id, "7", session, Long.MAX_VALUE).stream()
+                .filter(m -> m.getRole().equals("user")).reduce((a, b) -> b).orElseThrow();
+        for (Target target : f.memoryTurns().prepare(release, "7").targets()) {
+            var scope = target.rule().scope();
+            f.mapper(AgentMemoryMapper.class).ensureProfile(scope.name(), scope.policyAgent(id), scope.owner("7"),
+                    f.secrets.encrypt(f.store.json(new Document())));
+        }
+        var job = new com.iceeboot.framework.entity.agent.MemoryJobDO();
+        job.setSourceRunId(message.getRunId());
+        job.setSourceSessionId(session);
+        job.setSourceUserId("7");
+        job.setSourceAgentId(id);
+        job.setSourceReleaseId(release.releaseId());
+        job.setPolicySnapshotCiphertext(f.secrets.encrypt(f.store.json(f.memoryTurns().prepare(release, "7").targets())));
+        job.setRequestCiphertext(f.secrets.encrypt(f.store.json(new Source(message.getId(), input))));
+        jobs.insert(job, "MODEL_TURN", "PENDING");
+    }
+
+    @Test void writesThroughToolAndRecallsAcrossSessionsOnlyForOwner() {
         enable(AGENT_USER);
         f.publish(agent);
-        chat("我使用 Java", "one");
+        chat("我使用 Java", "no_update");
+        assertThat(jobs.next(System.currentTimeMillis())).isNull();
         assertThat(profiles.view(AGENT_USER, id, "7").values()).isEmpty();
-        extract(AGENT_USER);
+        update(AGENT_USER, "language", "Java", "我使用 Java", "one");
         assertThat(profiles.view(AGENT_USER, id, "7").values()).containsExactly(Map.entry("language", "Java"));
         assertThat(profiles.view(AGENT_USER, id, "8").values()).isEmpty();
         assertThat(profiles.view(AGENT_USER, id + 1, "7").values()).isEmpty();
@@ -97,10 +136,41 @@ class AgentMemoryIntegrationTest {
                 .noneMatch(m -> m.getContent().contains("Java"));
     }
 
+    @Test void explicitRecallReadsLatestAuthorizedFieldsDuringSameTurn() {
+        enable(USER);
+        settings.share("7", id, new MemoryRequest.GrantDTO(0, Set.of("city", "language"), Set.of()));
+        profiles.edit(USER, 0, "7", "city", "成都", 0);
+        profiles.edit(USER, 0, "7", "language", "Python", 2);
+        f.publish(agent);
+        var round = new java.util.concurrent.atomic.AtomicInteger();
+        when(models.create(any(), any())).thenReturn(HarnessExecutionTest.model((messages, tools) -> {
+            String payload = f.store.json(messages);
+            if (round.getAndIncrement() == 0) {
+                assertThat(payload).contains("成都", "Python");
+                settings.share("7", id, new MemoryRequest.GrantDTO(1, Set.of("city"), Set.of()));
+                profiles.edit(USER, 0, "7", "city", "广州", 3);
+                return HarnessExecutionTest.tool("recall_memory", Map.of());
+            }
+            assertThat(payload).contains("广州").doesNotContain("成都", "Python");
+            return HarnessExecutionTest.text("收到", 1, 1);
+        }));
+        chat.invoke("memory", new InvokeRequest("现在呢", "fresh"), new Caller("7", "token"));
+        assertThat(round.get()).isEqualTo(2);
+    }
+
+    @Test void readGrantDoesNotAuthorizeWritingTheField() {
+        enable(USER);
+        settings.share("7", id, new MemoryRequest.GrantDTO(0, Set.of("language"), Set.of()));
+        f.publish(agent);
+        update(USER, "language", "Java", "请用 Java", "read_only");
+        assertThat(profiles.view(USER, 0, "7").values()).isEmpty();
+        assertThat(f.jdbc.queryForObject("SELECT COUNT(*) FROM t_agent_memory_change", Long.class)).isZero();
+    }
+
     @Test void forgetBlocksInflightExtractionAndExplicitManualEditRestoresField() {
         enable(AGENT_USER);
         var release = f.publish(agent);
-        chat("我使用 Java", "one");
+        legacyQueued(release, "one", "我使用 Java");
         var before = profiles.view(AGENT_USER, id, "7");
         profiles.edit(AGENT_USER, id, "7", "language", null, before.revision());
         extract(AGENT_USER);
@@ -109,7 +179,7 @@ class AgentMemoryIntegrationTest {
         assertThatThrownBy(() -> profiles.edit(AGENT_USER, id, "7", "language", "Rust", before.revision()))
                 .hasMessageContaining("刷新");
         profiles.edit(AGENT_USER, id, "7", "language", "Rust", before.revision() + 1);
-        assertThat(f.memoryTurns().prepare(release, "7").context()).contains("Rust");
+        assertThat(f.memoryTurns().prepare(release, "7").values().toString()).contains("Rust");
     }
 
     @Test void sharedExperienceRequiresReviewAndUserGrantCanBeRevokedWhileJobIsPending() {
@@ -119,28 +189,23 @@ class AgentMemoryIntegrationTest {
         settings.share("7", id, new MemoryRequest.GrantDTO(0, Set.of("city"), Set.of("language")));
         profiles.edit(USER, 0, "7", "language", "Python", 0);
         profiles.edit(USER, 0, "7", "city", "长沙", 2);
-        assertThat(f.memoryTurns().prepare(release, "7").context()).contains("长沙").doesNotContain("Python");
-        chat("我使用 Java", "one");
+        assertThat(f.memoryTurns().prepare(release, "7").values().toString()).contains("长沙").doesNotContain("Python");
+        legacyQueued(release, "one", "我使用 Java");
         settings.share("7", id, new MemoryRequest.GrantDTO(1, Set.of(), Set.of()));
         extract(USER);
         assertThat(profiles.view(USER, 0, "7").values()).containsEntry("language", "Python");
-        assertThat(f.memoryTurns().prepare(release, "7").context()).isEmpty();
-        chat("导出前应检查字段", "one");
-        reply(f.store.json(new Extraction(List.of(
-                new Suggestion(AGENT, "language", "导出前检查字段", "导出前应检查字段")))));
-        worker.poll();
+        assertThat(f.memoryTurns().prepare(release, "7").values()).isEmpty();
+        update(AGENT, "language", "导出前检查字段", "导出前应检查字段", "one");
         assertThat(profiles.view(AGENT, id, "7").values()).isEmpty();
         var candidate = changes.pending(AGENT, id, "7").getFirst();
         assertThat(changes.review(AGENT, id, "admin", candidate.id(), true)).isTrue();
-        assertThat(f.memoryTurns().prepare(release, "8").context()).contains("导出前检查字段");
+        assertThat(f.memoryTurns().prepare(release, "8").values().toString()).contains("导出前检查字段");
     }
 
     @Test void disablingAndChangingPolicyRespectsPublishedSnapshotAndInvalidatesOldReviews() {
         enable(AGENT);
         var first = f.publish(agent);
-        chat("导出前应验算", "one");
-        reply(f.store.json(new Extraction(List.of(new Suggestion(AGENT, "city", "导出前验算", "导出前应验算")))));
-        worker.poll();
+        update(AGENT, "city", "导出前验算", "导出前应验算", "one");
         long candidate = changes.pending(AGENT, id, "ops").getFirst().id();
         settings.save(AGENT, id, new MemoryRequest.PolicyDTO(1, true, true, "新提示词",
                 Map.of("language", FieldType.TEXT, "city", FieldType.TEXT, "steps", FieldType.TEXT)));
@@ -186,8 +251,7 @@ class AgentMemoryIntegrationTest {
         settings.save(USER, 0, new MemoryRequest.PolicyDTO(0, true, true, "提取明确偏好", Map.of("language", FieldType.TEXT)));
         settings.share("7", id, new MemoryRequest.GrantDTO(0, Set.of("language"), Set.of("language")));
         f.publish(agent);
-        chat("我使用 Java", "general_profile_review");
-        extract(USER);
+        update(USER, "language", "Java", "我使用 Java", "general_profile_review");
         var pending = changes.pending(USER, 0, "7");
         assertThat(pending).hasSize(1);
         assertThatThrownBy(() -> changes.reviewUser("8", "1", pending.getFirst().id(), true))
@@ -206,11 +270,11 @@ class AgentMemoryIntegrationTest {
 
     @Test void staleLeaseCannotCommitAndScheduledInputDoesNotBecomeEvidence() {
         enable(AGENT_USER);
-        f.publish(agent);
+        var release = f.publish(agent);
         reply("收到");
         chat.invoke("memory", new InvokeRequest("调度任务", "schedule"), new Caller("7", null));
         assertThat(jobs.next(System.currentTimeMillis())).isNull();
-        chat("我使用 Java", "one");
+        legacyQueued(release, "one", "我使用 Java");
         long job = jobs.next(100);
         assertThat(jobs.claim(job, 100, 101, "a", "first")).isOne();
         assertThat(jobs.claim(job, 102, 110, "b", "second")).isOne();

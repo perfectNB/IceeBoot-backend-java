@@ -1,6 +1,6 @@
 package com.iceeboot.framework.service.agent.impl;
 
-import com.iceeboot.framework.model.agent.memory.MemoryData.Turn;
+import com.iceeboot.framework.model.agent.memory.MemoryData.Suggestion;
 import com.iceeboot.framework.service.agent.memory.MemoryTurnService;
 
 import com.iceeboot.common.constant.ResponseMessage;
@@ -108,16 +108,18 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
         }
     }
     @Override
-    public Turn prepareMemory(PublishedAgent release, String user) {
-        return memory.prepare(release, user);
+    public boolean memoryEnabled(PublishedAgent release, String user) {
+        return memory.enabled(release, user);
     }
 
     @Override
-    @Transactional
-    public void finishWithMemory(AgentSessionDO session, String run, String output,
-            Turn turn) {
-        mapper.finish(session.getAgentId(), session.getUserId(), session.getSessionId(), run, output, "SUCCEEDED");
-        memory.enqueue(session, run, turn);
+    public String readMemory(PublishedAgent release, String user) {
+        return memory.read(release, user);
+    }
+
+    @Override
+    public String updateMemory(PublishedAgent release, String user, String session, String run, Suggestion update) {
+        return memory.update(release, user, session, run, update);
     }
 
     @Override

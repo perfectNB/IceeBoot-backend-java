@@ -62,6 +62,11 @@ public class HarnessRuntimeFactory {
             AtomicInteger budget,
             List<AutoCloseable> resources,
             String session) {
+        return create(p, caller, recorder, budget, resources, session, false);
+    }
+
+    public HarnessAgent create(PublishedAgent p, Caller caller, RunRecorder recorder, AtomicInteger budget,
+                               List<AutoCloseable> resources, String session, boolean interactive) {
         Toolkit toolkit = new Toolkit();
         // 显式工具与已绑定 Skill 的关联工具均来自同一个不可变能力白名单。
         for (var c : p.capabilities()) {
@@ -185,6 +190,11 @@ public class HarnessRuntimeFactory {
                                                         .doOnError(childRun::fail);
                                             })));
         }
+        DatabaseMemoryTools memory = null;
+        if (interactive && conversations.memoryEnabled(p, caller.userId())) {
+            memory = new DatabaseMemoryTools(conversations, p, caller.userId(), session, recorder, toolkit);
+            recorder.memory(memory);
+        }
         var permissions = PermissionContextState.builder().mode(PermissionMode.DONT_ASK);
         Set<String> allowed = new LinkedHashSet<>(toolkit.getToolNames());
         allowed.addAll(
@@ -255,6 +265,7 @@ public class HarnessRuntimeFactory {
                         .disableWebTools()
                         .enableAgentTracingLog(false)
                         .middleware(recorder);
+        if (memory != null) builder.middleware(memory);
         var contextPolicy = properties.getContext();
         builder.compaction(io.agentscope.harness.agent.memory.compaction.CompactionConfig.builder()
                 .triggerTokens(contextPolicy.getCompactTriggerTokens()).reserved(4096)
