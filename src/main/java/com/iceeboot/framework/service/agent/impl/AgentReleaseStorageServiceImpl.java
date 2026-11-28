@@ -75,6 +75,8 @@ public class AgentReleaseStorageServiceImpl implements IAgentReleaseStorageServi
         return releases
                 .selectList(
                         new LambdaQueryWrapper<AgentReleaseDO>()
+                                .select(AgentReleaseDO::getId, AgentReleaseDO::getVersion,
+                                        AgentReleaseDO::getCreateTime, AgentReleaseDO::getCreateBy)
                                 .eq(AgentReleaseDO::getAgentId, agent)
                                 .orderByDesc(AgentReleaseDO::getVersion)
                                 .last("LIMIT 100"))

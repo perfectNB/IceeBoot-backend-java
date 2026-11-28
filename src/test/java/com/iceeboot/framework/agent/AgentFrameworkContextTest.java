@@ -120,7 +120,14 @@ class AgentFrameworkContextTest {
             assertThat(service.getResourceList())
                     .extracting(value -> value.getId())
                     .containsExactly(saved.getId());
+            assertThat(service.getSkillSummaries()).singleElement().satisfies(summary -> {
+                assertThat(summary.getId()).isEqualTo(saved.getId());
+                assertThat(summary.getName()).isEqualTo(dto.getName());
+                assertThat(summary.isEnabled()).isTrue();
+            });
+            assertThat(service.getResourceById(saved.getId()).getContent()).isEqualTo("analyze");
             service.deleteResource(saved.getId());
+            assertThat(service.getSkillSummaries()).isEmpty();
             assertThat(service.getResourceList()).isEmpty();
         }
     }

@@ -12,6 +12,7 @@ import com.iceeboot.framework.service.agent.IAgentSkillImportService;
 import com.iceeboot.framework.dto.update.agent.AgentSkillUpdateDTO;
 import com.iceeboot.framework.service.agent.IAgentSkillService;
 import com.iceeboot.framework.service.system.ISysUserService;
+import com.iceeboot.framework.vo.agent.AgentResourceVO;
 import com.iceeboot.framework.vo.agent.AgentSkillVO;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -42,11 +43,13 @@ public class AgentSkillController {
                     ResultCodeEnum.FORBIDDEN.getCode(), ResponseMessage.Agent.SUPER_ADMIN_REQUIRED);
     }
 
-    @Operation(summary = "查询技能列表")
+    @Operation(summary = "查询技能列表，view=summary 仅返回列表与挂载选择所需字段")
     @GetMapping
     @RequirePermission(dynamic = true)
-    public R<List<AgentSkillVO>> getResourceList() {
+    public R<List<? extends AgentResourceVO>> getResourceList(
+            @RequestParam(name = "view", defaultValue = "full") String view) {
         admin();
+        if ("summary".equals(view)) return R.ok(service.getSkillSummaries());
         return R.ok(service.getResourceList());
     }
 

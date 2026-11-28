@@ -1,5 +1,6 @@
 package com.iceeboot.framework.service.agent.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.iceeboot.common.constant.ResponseMessage;
@@ -46,11 +47,15 @@ public abstract class AbstractAgentResourceService<
         this.updateId = updateId;
     }
 
+    private QueryWrapper<T> auditColumns() {
+        return new QueryWrapper<T>().select("id", "create_time", "update_time");
+    }
+
     public List<V> getResourceList() {
         List<Capability> values = configs.capabilities(kind);
         if (values.isEmpty()) return List.of();
         Map<Long, T> rows =
-                listByIds(values.stream().map(Capability::id).toList()).stream()
+                list(auditColumns().in("id", values.stream().map(Capability::id).toList())).stream()
                         .collect(Collectors.toMap(IceeBootDO::getId, Function.identity()));
         return values.stream().map(value -> response(value, rows.get(value.id()))).toList();
     }
@@ -72,7 +77,7 @@ public abstract class AbstractAgentResourceService<
     }
 
     public V getResourceById(long id) {
-        return response(resource(id), getById(id));
+        return response(resource(id), getOne(auditColumns().eq("id", id)));
     }
 
     @Transactional(rollbackFor = Exception.class)
