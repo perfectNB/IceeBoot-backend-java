@@ -30,7 +30,7 @@ public class MemorySettingsService {
     public Rule rule(MemoryScope scope, long agent) {
         long owner = scope.policyAgent(agent);
         MemoryPolicyDO row = mapper.policy(scope.name(), owner);
-        if (row == null) return new Rule(scope, owner, 0, false, true, "", Map.of());
+        if (row == null) return new Rule(scope, owner, 0, false, scope != MemoryScope.AGENT_USER, "", Map.of());
         return new Rule(scope, owner, row.getRevision(), row.isEnabled(), row.isReviewRequired(),
                 row.getPrompt(), json.map(row.getProfileSchema(), FieldType.class));
     }

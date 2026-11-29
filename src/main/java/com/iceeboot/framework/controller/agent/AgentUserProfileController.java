@@ -34,6 +34,20 @@ public class AgentUserProfileController {
     @Operation(summary = "分页查询画像用户")
     public R<PageResult<MemoryView.User>> users(MemoryUserQuery query) { return R.ok(profiles.users(actor(), query)); }
 
+    @GetMapping("/by-agent/{agentId}")
+    @RequirePermission(dynamic = true)
+    @Operation(summary = "分页查询智能体专属画像用户")
+    public R<PageResult<MemoryView.User>> agentUsers(@PathVariable long agentId, MemoryUserQuery query) {
+        return R.ok(profiles.agentUsers(actor(), agentId, query));
+    }
+
+    @GetMapping("/by-agent/{agentId}/{userId}")
+    @RequirePermission(dynamic = true)
+    @Operation(summary = "查看用户在指定智能体的已保存记忆")
+    public R<MemoryView.SavedValues> agentProfile(@PathVariable long agentId, @PathVariable long userId) {
+        return R.ok(profiles.agentProfile(actor(), agentId, userId));
+    }
+
     @GetMapping("/{userId}/profile")
     @RequirePermission(dynamic = true)
     @Operation(summary = "查看指定用户通用画像")

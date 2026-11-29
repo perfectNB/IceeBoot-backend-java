@@ -39,12 +39,45 @@ public class MemoryUserProfileService implements IAgentUserProfileService {
     @Override
     public PageResult<MemoryView.User> users(long actor, MemoryUserQuery query) {
         require(actor, "list");
+        return page(query, new LambdaQueryWrapper<>());
+    }
+
+    @Override
+    public PageResult<MemoryView.User> agentUsers(long actor, long agent, MemoryUserQuery query) {
+        require(actor, "agent-list");
+        return page(query, agentOwners(agent));
+    }
+
+    private LambdaQueryWrapper<UserDO> agentOwners(long agent) {
+        if (agent <= 0) throw new IceeBootException(ResponseMessage.Agent.REQUEST_INVALID);
+        return new LambdaQueryWrapper<UserDO>().exists("""
+                SELECT 1 FROM t_agent_memory_profile p JOIN t_agent_definition a ON a.id=p.agent_id
+                WHERE p.agent_id={0} AND a.del_flag=0 AND p.scope='AGENT_USER'
+                AND p.status='ACTIVE' AND p.user_id=CONCAT('',t_user.id)
+                """, agent);
+    }
+
+    @Override
+    public MemoryView.SavedValues agentProfile(long actor, long agent, long user) {
+        require(actor, "agent-read");
+        var owner = agentOwners(agent).eq(UserDO::getDelFlag, 0).eq(UserDO::getId, user);
+        if (!users.exists(owner)) throw new IceeBootException(404, ResponseMessage.Agent.MEMORY_USER_NOT_FOUND);
+        var profile = profiles.view(MemoryScope.AGENT_USER, agent, Long.toString(user));
+        var saved = new java.util.LinkedHashMap<>(profile.values());
+        saved.keySet().retainAll(profile.fields().keySet());
+        saved.keySet().removeAll(profile.forgottenFields());
+        return new MemoryView.SavedValues(saved);
+    }
+
+    private PageResult<MemoryView.User> page(MemoryUserQuery query, LambdaQueryWrapper<UserDO> criteria) {
         if (query == null || query.getPageNum() == null || query.getPageSize() == null
                 || query.getPageNum() < 1 || query.getPageNum() > 100000 || query.getPageSize() < 1 || query.getPageSize() > 100
+                || (query.getUserId() != null && query.getUserId() < 1)
                 || (query.getKeyword() != null && query.getKeyword().length() > 100))
             throw new IceeBootException(ResponseMessage.Agent.REQUEST_INVALID);
-        var criteria = new LambdaQueryWrapper<UserDO>().select(UserDO::getId, UserDO::getUsername,
+        criteria.select(UserDO::getId, UserDO::getUsername,
                 UserDO::getNickname, UserDO::getStatus).eq(UserDO::getDelFlag, 0).orderByAsc(UserDO::getId);
+        criteria.eq(query.getUserId() != null, UserDO::getId, query.getUserId());
         String keyword = query.getKeyword() == null ? "" : query.getKeyword().trim();
         if (!keyword.isBlank()) criteria.and(group -> group.like(UserDO::getUsername, keyword).or().like(UserDO::getNickname, keyword));
         var page = users.selectPage(new Page<>(query.getPageNum(), query.getPageSize()), criteria);

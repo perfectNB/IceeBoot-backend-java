@@ -136,6 +136,21 @@ class AgentMemoryIntegrationTest {
                 .noneMatch(m -> m.getContent().contains("Java"));
     }
 
+    @Test void privateUpdatesDefaultToAutomaticAndExistingCandidatesStillNeedTheirOwner() {
+        assertThat(settings.rule(AGENT_USER, id).reviewRequired()).isFalse();
+        assertThat(settings.rule(AGENT, id).reviewRequired()).isTrue();
+        var fields = Map.of("language", FieldType.TEXT);
+        settings.save(AGENT_USER, id, new MemoryRequest.PolicyDTO(0, true, true, "语言", fields));
+        f.publish(agent);
+        update(AGENT_USER, "language", "Java", "我使用 Java", "original");
+        var candidate = changes.pending(AGENT_USER, id, "7").getFirst();
+        settings.save(AGENT_USER, id, new MemoryRequest.PolicyDTO(1, true, false, "语言", fields));
+        assertThat(profiles.view(AGENT_USER, id, "7").values()).isEmpty();
+        assertThat(changes.pending(AGENT_USER, id, "8")).isEmpty();
+        assertThat(changes.review(AGENT_USER, id, "7", candidate.id(), true)).isTrue();
+        assertThat(profiles.view(AGENT_USER, id, "7").values()).containsEntry("language", "Java");
+    }
+
     @Test void explicitRecallReadsLatestAuthorizedFieldsDuringSameTurn() {
         enable(USER);
         settings.share("7", id, new MemoryRequest.GrantDTO(0, Set.of("city", "language"), Set.of()));

@@ -1,25 +1,3 @@
-# AgentScope 运行配置。真实凭据通过部署环境注入。
-iceeboot:
-  agent:
-    encryption-key: ${AI_CONFIG_ENCRYPTION_KEY:}
-    encryption-key-id: ${AI_CONFIG_ENCRYPTION_KEY_ID:primary}
-    decryption-keys:
-      legacy: ${AI_CONFIG_LEGACY_ENCRYPTION_KEY:}
-    daily-model-request-limit: ${AGENT_DAILY_MODEL_REQUEST_LIMIT:1000}
-    max-model-requests-per-run: ${AGENT_MAX_MODEL_REQUESTS_PER_RUN:100}
-    workspace: ${AGENT_WORKSPACE:./.agentscope/iceeboot}
-    project-api-base-url: ${AGENT_PROJECT_API_BASE_URL:http://127.0.0.1:9000/iceeboot/api}
-    execution-timeout-seconds: ${AGENT_EXECUTION_TIMEOUT_SECONDS:300}
-    max-concurrent-runs: ${AGENT_MAX_CONCURRENT_RUNS:8}
-    compatible-e2b:
-      api-key: ${E2B_COMPATIBLE_API_KEY:}
-      api-base-url: ${E2B_COMPATIBLE_API_BASE_URL:}
-      domain: ${E2B_COMPATIBLE_DOMAIN:}
-    e2b:
-      api-key: ${ALIYUN_E2B_API_KEY:}
-      api-base-url: ${ALIYUN_E2B_API_BASE_URL:}
-      domain: ${ALIYUN_E2B_DOMAIN:}
-
 spring:
   # 数据源配置
   datasource:
@@ -179,3 +157,25 @@ YunGouOS:
   stateExpireSeconds: 300
   ## 登录ticket有效期（秒）
   ticketExpireSeconds: 120
+
+# AgentScope 运行配置。真实凭据通过部署环境注入。
+iceeboot:
+  agent:
+    encryption-key: ${AI_CONFIG_ENCRYPTION_KEY:}
+    encryption-key-id: ${AI_CONFIG_ENCRYPTION_KEY_ID:primary}
+    decryption-keys:
+      legacy: ${AI_CONFIG_LEGACY_ENCRYPTION_KEY:}
+    daily-model-request-limit: ${AGENT_DAILY_MODEL_REQUEST_LIMIT:1000}
+    max-model-requests-per-run: ${AGENT_MAX_MODEL_REQUESTS_PER_RUN:100}
+    workspace: ${AGENT_WORKSPACE:./.agentscope/iceeboot}
+    project-api-base-url: ${AGENT_PROJECT_API_BASE_URL:http://127.0.0.1:9000/iceeboot/api}
+    execution-timeout-seconds: ${AGENT_EXECUTION_TIMEOUT_SECONDS:300}
+    max-concurrent-runs: ${AGENT_MAX_CONCURRENT_RUNS:8}
+    compatible-e2b:
+      api-key: ${E2B_COMPATIBLE_API_KEY:}
+      api-base-url: ${E2B_COMPATIBLE_API_BASE_URL:}
+      domain: ${E2B_COMPATIBLE_DOMAIN:}
+    e2b:
+      api-key: ${ALIYUN_E2B_API_KEY:}
+      api-base-url: ${ALIYUN_E2B_API_BASE_URL:}
+      domain: ${ALIYUN_E2B_DOMAIN:}

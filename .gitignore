@@ -39,3 +39,5 @@ yarn-error.log*
 
 # Local Spring profile overrides
 /config/application-test.yml
+/config/application-dev.yml
+/config/application-prod.yml

@@ -1937,5 +1937,19 @@
     "name": "审核指定用户画像候选",
     "code": "ai:memory:user-review:api",
     "parentCode": "ai:memory"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/memory/users/by-agent/{agentId}",
+    "name": "查询智能体记忆用户",
+    "code": "ai:memory:user-agent-list:api",
+    "parentCode": "ai:memory"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/memory/users/by-agent/{agentId}/{userId}",
+    "name": "查看智能体用户记忆",
+    "code": "ai:memory:user-agent-read:api",
+    "parentCode": "ai:memory"
   }
 ]

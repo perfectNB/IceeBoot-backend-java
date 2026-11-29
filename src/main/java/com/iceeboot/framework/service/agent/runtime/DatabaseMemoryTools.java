@@ -46,7 +46,7 @@ final class DatabaseMemoryTools implements MiddlewareBase {
                 Map.of(), true);
         toolkit.registerAgentTool(read);
         toolkit.registerAgentTool(new MemoryTool(UPDATE,
-                "用户明确要求记住或修改偏好时调用。按 recall_memory 返回的范围、字段及类型填写；quote 须逐字引用本轮用户原话。",
+                "按 recall_memory 的可写字段和提取规则更新记忆。用户明确陈述自己的稳定信息（例如自我介绍姓名）且符合专属画像规则时，调用此工具。跳过问题、假设、第三方信息和用户要求不保存的内容。quote 须逐字引用本轮用户原话。按工具回执说明已保存或待确认。",
                 Map.of("scope", Map.of("type", "string", "enum", List.of("AGENT_USER", "USER", "AGENT")),
                         "field", Map.of("type", "string"), "value", Map.of("type", "string", "maxLength", 240),
                         "quote", Map.of("type", "string", "maxLength", 400)), false));

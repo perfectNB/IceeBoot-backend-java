@@ -163,6 +163,19 @@ public class MemoryChangeService {
         return reviewOwned(MemoryScope.USER, 0, user, actor, changeId, approve);
     }
 
+    // 专属策略仅切换为自动保存时，用户仍可亲自确认上一版留下的候选。
+    private boolean authorizedAtReview(MemoryJobDO job, Target target) {
+        if (authorizedAtWrite(job, target)) return true;
+        Rule previous = target.rule();
+        if (previous.scope() != MemoryScope.AGENT_USER || !previous.reviewRequired()
+                || previous.revision() != target.policyRevision()) return false;
+        // authorizedAtWrite 已锁定策略行，同一事务内核对所有影响候选的策略字段。
+        Rule current = settings.rule(previous.scope(), job.getSourceAgentId());
+        return current.enabled() && !current.reviewRequired()
+                && current.revision() == previous.revision() + 1
+                && current.fields().equals(previous.fields()) && current.prompt().equals(previous.prompt());
+    }
+
     private boolean reviewOwned(MemoryScope scope, long agent, String user, String actor, long changeId, boolean approve) {
         var owner = profiles.find(scope, agent, user);
         if (owner == null) throw new IceeBootException(ResponseMessage.Agent.PERMISSION_DENIED);
@@ -173,7 +186,7 @@ public class MemoryChangeService {
         if (approve) {
             var job = jobs.get(change.getJobId());
             for (Target target : targets(job)) {
-                if (target.profileId() != row.getId() || !matches(row, target) || !authorizedAtWrite(job, target)) continue;
+                if (target.profileId() != row.getId() || !matches(row, target) || !authorizedAtReview(job, target)) continue;
                 Document doc = profiles.document(row);
                 var patch = json.map(secrets.decrypt(change.getPatchCiphertext()), String.class);
                 var evidence = json.map(secrets.decrypt(change.getEvidenceCiphertext()), Evidence.class);
