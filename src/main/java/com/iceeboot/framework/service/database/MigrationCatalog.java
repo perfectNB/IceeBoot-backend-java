@@ -54,7 +54,8 @@ final class MigrationCatalog {
             permissions("V037__agent_user_memory_lookup.sql"),
             schema("V038__memory_entities.sql"),
             permissions("V039__memory_knowledge_permission.sql"),
-            schema("V040__memory_lifecycle.sql"));
+            schema("V040__memory_lifecycle.sql"),
+            schema("V041__memory_receipt_index.sql"));
 
     private static final List<Script> AUTHORIZATION = List.of(
             permissions("V005__framework_permissions.sql"),

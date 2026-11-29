@@ -84,8 +84,16 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
         @Override
         public void start() throws Exception {
             begin("SANDBOX_START", "启动沙箱与准备工作区");
-            try { super.start(); ready.accept(this); end("SANDBOX_START","SUCCEEDED"); }
+            boolean cold = state.getSandboxId() == null || state.getSandboxId().isBlank();
+            if (cold) begin("SANDBOX_COLD_START", "冷启动沙箱");
+            try {
+                super.start();
+                if (cold) end("SANDBOX_COLD_START", "SUCCEEDED");
+                ready.accept(this);
+                end("SANDBOX_START","SUCCEEDED");
+            }
             catch (Exception failure) {
+                if (cold) end("SANDBOX_COLD_START", "FAILED");
                 end("SANDBOX_START","FAILED");
                 try { shutdown(); } catch(Exception cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;

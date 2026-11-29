@@ -25,3 +25,13 @@ E2B 工作区同步改用 envd `/files` 的 multipart 文件上传：将 SDK 投
 2026-11-12 使用原模板及同一份 131 文件的技能投影实测：归档 992768 字节，压缩上传 255335 字节，上传耗时 328ms，创建沙箱并完成投影共 2771ms，远端文件数 131。测试未请求模型，短期测试实例已回收。历史生产调用环境准备 56.3s，旧实现需要 331 次串行分片上传。该实测不代表模型推理与最终回答耗时。
 
 同日新增并验收的杭州模板：`iceeboot-full-tools-lunar-c4da8957cc374345`，模板 ID `x99wjrinj057apf9r57c`，build ID `3b83790b-b604-416a-9ece-190b3d38d699`，2 CPU / 2048MB。源镜像 `registry.cn-beijing.aliyuncs.com/zengnanbin/e2b-chromium:iceeboot-lunar-1.4.9-20261112-v1`，digest `sha256:c55bda07e96e546493c42a714babf8ae739c93911453710b9c781eaeb784a58b`。新模板环境准备（同一技能包）3155.5ms，普通执行用户直接导入 `lunar_python` 成功，检查184.7ms；Shell、文件往返、Playwright 1.61.0 / Chromium 验证通过，测试实例均已回收。旧模板 `0aa03kuqxe4vxy9cf5xu` 保留。修改模板配置后需重新发布 Agent；旧会话固定原发布快照，使用新模板请新建会话。
+
+## 测量用户等待的第一段正文
+
+使用测试账号设置 `ICEEBOOT_BENCH_TOKEN`，从仓库根目录执行下列命令。每个请求新建一个会话。终端只输出聚合统计；真实模型或云沙箱按配置计费。
+
+```sh
+python3 scripts/bench-agent.py --base-url http://localhost:9000/iceeboot --agent-code demo --requests 12 --concurrency 4
+```
+
+客户端首字从发起 HTTP 请求计到根运行的第一条非空 `TEXT_DELTA`。模型分析、工具输出与子运行不会计入。服务端 `FIRST_REPLY_TEXT` 从根运行开始计时。`SANDBOX_COLD_START` 记录需要新建 E2B 实例时的启动阶段；外层 `SANDBOX_START` 还覆盖工作区就绪回调，两者不能相加。运行 [MySQL 8 报表](sql/agent-latency.sql) 前，在同一连接设置 `@agent_code`。样本数为零的指标没有分位数。

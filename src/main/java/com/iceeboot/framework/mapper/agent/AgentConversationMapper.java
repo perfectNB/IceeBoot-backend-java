@@ -85,17 +85,31 @@ public interface AgentConversationMapper {
             @Param("status") String status);
 
     @Select("""
-            SELECT m.id,m.agent_id,m.user_id,m.session_id,m.run_id,m.role,m.content,m.create_time,CASE WHEN
+            SELECT m.id,m.agent_id,m.user_id,m.session_id,m.run_id,m.role,m.content,m.create_time,j.status AS extraction_status,
+            EXISTS(SELECT 1 FROM t_agent_memory_change c WHERE c.job_id=j.id AND c.status='APPLIED') AS extraction_applied,
+            EXISTS(SELECT 1 FROM t_agent_memory_change c WHERE c.job_id=j.id AND c.status='PENDING') AS extraction_pending,
+            CASE WHEN
             m.status='RUNNING' AND s.lease_until<#{now} THEN 'INTERRUPTED' ELSE m.status END AS status FROM
             t_agent_message m JOIN t_agent_session s ON s.agent_id=m.agent_id AND s.user_id=m.user_id AND
-            s.session_id=m.session_id WHERE m.agent_id=#{agent} AND m.user_id=#{user} AND m.session_id=#{session} AND
-            m.id<#{before} ORDER BY m.id DESC LIMIT 100
+            s.session_id=m.session_id LEFT JOIN t_agent_memory_update_job j ON m.role='assistant' AND j.source_run_id=m.run_id
+            AND j.source_agent_id=m.agent_id AND j.source_user_id=m.user_id AND j.source_session_id=m.session_id
+            WHERE m.agent_id=#{agent} AND m.user_id=#{user} AND m.session_id=#{session} AND m.id<#{before} ORDER BY m.id DESC LIMIT 100
             """)
     List<AgentMessageDO> messages(@Param("agent") long agent,
             @Param("user") String user,
             @Param("session") String session,
             @Param("before") long before,
             @Param("now") long now);
+
+    @Select("""
+            <script>
+            SELECT e.payload FROM t_agent_progress e JOIN t_agent_message m ON m.run_id=e.root_run_id
+            WHERE m.role='assistant' AND m.agent_id=#{agent} AND m.user_id=#{user} AND m.session_id=#{session}
+            AND e.root_run_id IN <foreach collection="runs" item="r" open="(" separator="," close=")">#{r}</foreach>
+            AND e.payload LIKE '%"MEMORY"%' ORDER BY e.root_run_id,e.sequence_no
+            </script>
+            """)
+    List<String> memoryEvents(long agent, String user, String session, List<String> runs);
 
     @Select("""
             SELECT revision,payload FROM t_agent_session_state WHERE agent_id=#{agent} AND user_id=#{user} AND

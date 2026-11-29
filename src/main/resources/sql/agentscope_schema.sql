@@ -404,6 +404,7 @@ CREATE TABLE IF NOT EXISTS t_agent_memory_change (
  update_time DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
  PRIMARY KEY(id),
  UNIQUE KEY uk_memory_change_job(profile_id,job_id),
+ KEY idx_memory_change_job_status(job_id,status),
  KEY idx_memory_change_review(status,id),
  CONSTRAINT ck_memory_change_origin CHECK (origin IN ('MODEL','USER','ADMIN')),
  CONSTRAINT ck_memory_change_status CHECK (status IN ('PENDING','APPLIED','REJECTED','STALE','NO_CHANGE'))

@@ -16,6 +16,7 @@ public class AgentProgressVO {
     private String text;
     private String callId;
     private String toolName;
+    private String memoryReceipt;
     private String status;
     private long timestamp;
     private Long durationMs;

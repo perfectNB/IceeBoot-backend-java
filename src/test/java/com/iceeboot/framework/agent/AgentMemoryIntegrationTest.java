@@ -121,6 +121,9 @@ class AgentMemoryIntegrationTest {
         assertThat(jobs.next(System.currentTimeMillis())).isNull();
         assertThat(profiles.view(AGENT_USER, id, "7").values()).isEmpty();
         update(AGENT_USER, "language", "Java", "我使用 Java", "one");
+        var transcript = f.conversations().messages(id, "7", "one", Long.MAX_VALUE);
+        assertThat(transcript.getFirst().getMemoryReceipts()).isEmpty();
+        assertThat(transcript.getLast().getMemoryReceipts()).containsExactly("RECALL_EMPTY", "SAVED");
         assertThat(profiles.view(AGENT_USER, id, "7").values()).containsExactly(Map.entry("language", "Java"));
         assertThat(profiles.view(AGENT_USER, id, "8").values()).isEmpty();
         assertThat(profiles.view(AGENT_USER, id + 1, "7").values()).isEmpty();
@@ -364,9 +367,13 @@ class AgentMemoryIntegrationTest {
                 false, true, Map.of("city", 2)));
         var release = f.publish(agent);
         chat("我以前住成都，现在住杭州", "move");
+        assertThat(f.conversations().messages(id, "7", "move", Long.MAX_VALUE).getLast().getExtractionStatus()).isEqualTo("PENDING");
         assertThat(jobs.next(System.currentTimeMillis())).isNotNull();
         reply(f.store.json(new Extraction(List.of(new Suggestion(AGENT_USER, "city", "杭州", "现在住杭州", "成都", "以前住成都")))));
         worker.poll();
+        var receipt = f.conversations().messages(id, "7", "move", Long.MAX_VALUE).getLast();
+        assertThat(receipt.getExtractionStatus()).isEqualTo("SUCCEEDED");
+        assertThat(receipt.isExtractionApplied()).isTrue();
         var turns = f.memoryTurns();
         assertThat(turns.read(release, "7", "我现在的城市").context()).contains("杭州").doesNotContain("成都");
         assertThat(turns.read(release, "7", "我以前的城市").context()).contains("成都");

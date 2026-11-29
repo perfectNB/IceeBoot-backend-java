@@ -63,6 +63,8 @@ class AgentStreamingTest {
             assertThat(e.durationMs()).isNotNegative();assertThat(e.usageKnown()).isFalse();
         });
         assertThat(saved).anyMatch(e -> e.type()==AgentProgressType.PHASE_FINISHED && e.callId().equals("CONTEXT_RESTORE") && e.durationMs()!=null);
+        assertThat(saved).filteredOn(e -> "FIRST_REPLY_TEXT".equals(e.callId())).singleElement()
+                .satisfies(e -> assertThat(e.durationMs()).isNotNegative());
         assertThat(saved).isNotEmpty().noneMatch(e -> e.type() == AgentProgressType.TEXT_DELTA);
         assertThat(saved).extracting(AgentProgress::sequence).isSorted().doesNotHaveDuplicates();
         assertThat(f.conversations().messages(agent.agent().id(), "1", "stream_session", Long.MAX_VALUE).getLast().getContent()).isEqualTo("第一段第二段");

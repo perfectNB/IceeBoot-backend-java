@@ -28,6 +28,8 @@ public final class RunRecorder implements MiddlewareBase {
     private final PublishedAgent snapshot;
     private final Caller caller;
     private final IAgentPersistenceService store;
+    private long requestStartedNanos;
+    private final AtomicBoolean firstReplyText = new AtomicBoolean();
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean ended = new AtomicBoolean();
     private final AtomicInteger modelBudget;
@@ -121,8 +123,14 @@ public final class RunRecorder implements MiddlewareBase {
             completeReasoning(end.getReplyId() + ":" + end.getBlockId(),"SUCCEEDED");
         }
         else if (event instanceof TextBlockDeltaEvent text) {
-            partial.append(text.getDelta());
-            progress(AgentProgressType.TEXT_DELTA, "正在回复", text.getDelta(), text.getReplyId(), "", "RUNNING");
+            String delta = text.getDelta();
+            if (delta == null || delta.isEmpty()) return;
+            boolean first = parentId.isEmpty() && firstReplyText.compareAndSet(false, true);
+            long elapsed = first ? (System.nanoTime() - requestStartedNanos) / 1_000_000 : 0;
+            partial.append(delta);
+            progress(AgentProgressType.TEXT_DELTA, "正在回复", delta, text.getReplyId(), "", "RUNNING");
+            if (first) measured(AgentProgressType.PHASE_FINISHED, "首次回复正文", "FIRST_REPLY_TEXT", "SUCCEEDED",
+                    elapsed, null, null, null, null);
         }
         else if (event instanceof ToolResultTextDeltaEvent text) {
             var result = toolOutputs.computeIfAbsent(text.getToolCallId(), key -> new StringBuilder());
@@ -197,6 +205,7 @@ public final class RunRecorder implements MiddlewareBase {
 
     public void start(List<Msg> messages) {
         if (started.compareAndSet(false, true)) {
+            requestStartedNanos = System.nanoTime();
             store.startRun(id, rootId, parentId, snapshot, caller.userId(), store.json(messages));
             store.diagnose(id, "", traceId);
             progress(AgentProgressType.RUN_STARTED, parentId.isEmpty() ? "已收到请求，准备运行环境" : "子智能体开始处理 · " + snapshot.agent().name(), "", "", "", "RUNNING");

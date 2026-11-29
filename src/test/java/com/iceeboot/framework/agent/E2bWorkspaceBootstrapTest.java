@@ -43,7 +43,8 @@ class E2bWorkspaceBootstrapTest {
             return response(request,200,"{\"sandboxID\":\"sandbox-test\",\"envdVersion\":\"0.4.0\",\"envdAccessToken\":\"fixture\"}".getBytes(StandardCharsets.UTF_8));
         }).build();
         var workspace=new WorkspaceSpec();workspace.setRoot(ROOT);
-        var context = new ReleasedE2bFilesystemSpec().apiKey("fixture-key").apiBaseUrl("https://platform.example.invalid")
+        var recorder = org.mockito.Mockito.mock(com.iceeboot.framework.service.agent.runtime.RunRecorder.class);
+        var context = new ReleasedE2bFilesystemSpec().observe(recorder, sandbox -> {}).apiKey("fixture-key").apiBaseUrl("https://platform.example.invalid")
                 .domain("example.invalid").templateId("fixture-template").workspaceSpec(workspace).workspaceRoot(ROOT).codec(E2bCodec.JSON).toSandboxContext();
         var options=(E2bSandboxClientOptions)context.getClientOptions();
         options.setHttpClient(http);
@@ -57,6 +58,7 @@ class E2bWorkspaceBootstrapTest {
             sandbox=client.resume(state);
         } else sandbox=client.create(context.getWorkspaceSpec(),context.getSnapshotSpec(),options);
         sandbox.start();
+        org.mockito.Mockito.verify(recorder).endStage("SANDBOX_COLD_START", "SUCCEEDED");
         assertThat(exists).isTrue();
         assertThat(sandbox.isRunning()).isTrue();
         assertThat(processes.getFirst().path("cwd").asText()).isEqualTo("/");
