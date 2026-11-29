@@ -1951,5 +1951,12 @@
     "name": "查看智能体用户记忆",
     "code": "ai:memory:user-agent-read:api",
     "parentCode": "ai:memory"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/agent-console/memory/shared/{agent}/knowledge/{field}",
+    "name": "晋升智能体公共经验",
+    "code": "ai:memory:knowledge-publish:api",
+    "parentCode": "ai:memory"
   }
 ]

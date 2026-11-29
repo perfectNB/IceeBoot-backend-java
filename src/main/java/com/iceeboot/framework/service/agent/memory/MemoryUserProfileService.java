@@ -66,7 +66,8 @@ public class MemoryUserProfileService implements IAgentUserProfileService {
         var saved = new java.util.LinkedHashMap<>(profile.values());
         saved.keySet().retainAll(profile.fields().keySet());
         saved.keySet().removeAll(profile.forgottenFields());
-        return new MemoryView.SavedValues(saved);
+        saved.keySet().removeIf(field -> profile.details().containsKey(field) && profile.details().get(field).archived());
+        return new MemoryView.SavedValues(saved, profile.entities());
     }
 
     private PageResult<MemoryView.User> page(MemoryUserQuery query, LambdaQueryWrapper<UserDO> criteria) {

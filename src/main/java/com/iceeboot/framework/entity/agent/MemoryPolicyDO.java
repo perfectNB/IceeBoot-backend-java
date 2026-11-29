@@ -11,6 +11,9 @@ public class MemoryPolicyDO {
     private String profileSchema;
     private long revision;
     private long modelConfigId;
+    private boolean entitiesEnabled;
+    private boolean backgroundExtraction;
+    private String expiryDays;
     private boolean enabled;
     private boolean reviewRequired;
 }

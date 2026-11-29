@@ -26,6 +26,7 @@ public class AgentMemoryController {
     private final MemoryProfileService profiles;
     private final MemoryChangeService changes;
     private final IAgentPersistenceService store;
+    private final com.iceeboot.framework.service.system.IAuthCacheService auth;
 
     private String owner() {
         Long id = TokenUtils.getCurrentUserId();
@@ -54,7 +55,7 @@ public class AgentMemoryController {
 
     private R<MemoryView.Policy> policyView(MemoryScope scope, long agent) {
         var rule = settings.rule(scope, agent);
-        return R.ok(new MemoryView.Policy(rule.revision(), rule.enabled(), rule.reviewRequired(), rule.prompt(), rule.fields()));
+        return R.ok(new MemoryView.Policy(rule.revision(), rule.enabled(), rule.reviewRequired(), rule.prompt(), rule.fields(), rule.entitiesEnabled(), rule.backgroundExtraction(), rule.expiryDays()));
     }
 
     @PutMapping("/policies/{scope}/{agent}")
@@ -85,7 +86,16 @@ public class AgentMemoryController {
     @RequirePermission(dynamic = true)
     @Operation(summary = "查看记忆")
     public R<MemoryView.Profile> profile(@PathVariable MemoryScope scope, @PathVariable long agent) {
-        return R.ok(profiles.view(scope, agent, owner()));
+        String user = owner();
+        var profile = profiles.view(scope, agent, user);
+        if (scope == MemoryScope.AGENT && !profile.knowledge().isEmpty()
+                && !auth.hasUserPermissions(Long.valueOf(user), List.of("ai:memory:knowledge-publish:api"), true)) {
+            var published = new java.util.LinkedHashMap<>(profile.knowledge());
+            published.values().removeIf(note -> !note.published());
+            profile = new MemoryView.Profile(profile.revision(), profile.values(), profile.fields(),
+                    profile.forgottenFields(), profile.entities(), published, profile.details());
+        }
+        return R.ok(profile);
     }
 
     @PutMapping("/profiles/{scope}/{agent}/fields/{field}")
@@ -111,6 +121,14 @@ public class AgentMemoryController {
     @Operation(summary = "修改智能体公共经验")
     public R<Void> editShared(@PathVariable long agent, @PathVariable String field, @Valid @RequestBody MemoryRequest.FieldDTO request) {
         profiles.edit(MemoryScope.AGENT, agent, owner(), field, request.value(), request.revision());
+        return R.ok();
+    }
+
+    @PutMapping("/shared/{agent}/knowledge/{field}")
+    @RequirePermission(dynamic = true)
+    @Operation(summary = "晋升智能体公共经验")
+    public R<Void> knowledge(@PathVariable long agent, @PathVariable String field, @Valid @RequestBody MemoryRequest.KnowledgeDTO request) {
+        profiles.knowledge(agent, owner(), field, request);
         return R.ok();
     }
 

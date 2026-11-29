@@ -2,6 +2,8 @@
 
 [简体中文](README.md) · **English**
 
+[Illustrated project handbook](docs/handbook/README.en.md) · [Backend developer guides (Chinese)](docs/README.md)
+
 IceeBoot serves the admin console with Java 21, Spring Boot 3.5.5 and MyBatis-Plus. MySQL stores accounts, permissions, approval versions and run history. Redis supports sign-in and caching. AgentScope Java assembles models, tools and sandboxes, while Quartz handles scheduled work.
 
 | Goal | Start here |
@@ -238,3 +240,31 @@ curl -sS -X POST 'http://localhost:9000/iceeboot/api/v1/agent-console/agents/by-
 | You need to check endpoint parameters | Open [local Swagger UI](http://localhost:9000/iceeboot/api/swagger-ui/index.html) or the [OpenAPI JSON](http://localhost:9000/iceeboot/api/v3/api-docs). For an API definition error, use the response's `traceId` to find the matching log entry, then check the controller path and request DTO. |
 
 [License](LICENSE)
+
+### Verify a memory write and measure chat latency
+
+Enable a text field such as `city` in a test agent's private profile, then save and publish. Start a new session and say “Please remember that I live in Hangzhou.” Check the receipt under the reply. If extraction is queued, wait for it to finish. Start another session with the same account and ask which city you live in. Receipts show whether memory was retrieved, written, submitted for review or processed in the background. The version beside the session title identifies the release used for that conversation.
+
+The following screens use demonstration data. They show the retention rule that applies at the next write, the receipt for a particular turn and the administrator's view of the selected user's related entities. [Memory implementation guide (Chinese)](docs/agent-memory.md)
+
+![Per-field retention in the agent policy](docs/screenshots/retention-policy.png)
+
+![Write and recall receipts under the corresponding replies](docs/screenshots/conversation-receipts.png)
+
+![An agent user's profile with a related person and an alias](docs/screenshots/user-entities.png)
+
+For a local regression baseline, the following test uses H2 and a deterministic model. Each user gets a fresh session. Once the batch completes, the test drains the extraction queue and checks that each user's city is available for recall.
+
+```bash
+mvn -q -Dtest=AgentLatencyIT -Dbench.requests=20 -Dbench.concurrency=4 test
+```
+
+To measure the HTTP stream, set the test account's access token in the `ICEEBOOT_BENCH_TOKEN` environment variable. This command creates 12 sessions and uses the model and sandbox configured for the published test agent.
+
+```bash
+python3 scripts/bench-agent.py --base-url http://localhost:9000/iceeboot --agent-code demo --requests 12 --concurrency 4
+```
+
+The output includes success and failure counts, plus P50 and P95 for successful requests. First text measures time from request start to the root agent's first text delta. Cold starts count new sandbox instances. Missing samples yield null. On MySQL 8, set `@agent_code` to the agent's code and run the SQL report in the same connection to inspect the past 24 hours. Background memory latency runs from enqueue to the first automatically applied change, including queue time. It excludes manual review, failed jobs and jobs with no change. [Server latency report](docs/sql/agent-latency.sql)
+
+[Backend developer documentation index (Chinese)](docs/README.md)

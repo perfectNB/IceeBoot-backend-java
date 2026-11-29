@@ -28,6 +28,7 @@ public class MemoryExtractionWorker {
             AGENT 只可提出通用经验，禁止含有用户身份或个人信息。AGENT_USER 只用于本智能体。
             USER 只记录明确适用于多个智能体的用户偏好。拿不准时跳过。
             仅返回 JSON {"updates":[{"scope":"AGENT_USER","field":"字段","value":"字符串值","quote":"原文连续片段"}]}。
+            如果用户明确说明原先和现在的值，可附 previousValue 和 previousQuote，后者须逐字包含旧值及过去时间词。
             严格按给定规则和字段提取，数字和布尔值也写成字符串。没有变化返回 {"updates":[]}。
             """;
     private final AgentMemoryJobMapper jobs;

@@ -16,14 +16,14 @@ public interface AgentMemoryMapper {
     Long lockGrant(String user, long agent);
 
     @Insert("""
-            INSERT INTO t_agent_memory_policy(scope,agent_id,prompt,profile_schema,model_config_id,enabled,review_required)
-            VALUES(#{scope},#{agentId},#{prompt},#{profileSchema},#{modelConfigId},#{enabled},#{reviewRequired})
+            INSERT INTO t_agent_memory_policy(scope,agent_id,prompt,profile_schema,model_config_id,enabled,review_required,entities_enabled,background_extraction,expiry_days)
+            VALUES(#{scope},#{agentId},#{prompt},#{profileSchema},#{modelConfigId},#{enabled},#{reviewRequired},#{entitiesEnabled},#{backgroundExtraction},#{expiryDays})
             """)
     void insertPolicy(MemoryPolicyDO policy);
 
     @Update("""
             UPDATE t_agent_memory_policy SET prompt=#{prompt},profile_schema=#{profileSchema},enabled=#{enabled},
-            review_required=#{reviewRequired},model_config_id=#{modelConfigId},revision=revision+1 WHERE scope=#{scope} AND agent_id=#{agentId} AND revision=#{revision}
+            entities_enabled=#{entitiesEnabled},background_extraction=#{backgroundExtraction},expiry_days=#{expiryDays},review_required=#{reviewRequired},model_config_id=#{modelConfigId},revision=revision+1 WHERE scope=#{scope} AND agent_id=#{agentId} AND revision=#{revision}
             """)
     int updatePolicy(MemoryPolicyDO policy);
 

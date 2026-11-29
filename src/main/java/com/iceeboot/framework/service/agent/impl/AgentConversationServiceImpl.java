@@ -36,12 +36,14 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
     @Override
     public List<AgentProgress> progress(long agent, String user, String session, String run) {
         require(agent, user, session);
-        return mapper.progress(agent, user, session, run).stream().map(value -> {
-            try { return json.readValue(value, AgentProgress.class); }
-            catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                throw new IceeBootException(ResponseMessage.Agent.API_CONVERSION_FAILED, e);
-            }
-        }).toList();
+        return mapper.progress(agent, user, session, run).stream().map(this::decodeEvent).toList();
+    }
+
+    private AgentProgress decodeEvent(String value) {
+        try { return json.readValue(value, AgentProgress.class); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IceeBootException(ResponseMessage.Agent.API_CONVERSION_FAILED, e);
+        }
     }
 
 
@@ -81,6 +83,18 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
     public List<AgentMessageDO> messages(long agent,String user,String session,long before) {
         require(agent,user,session);
         List<AgentMessageDO> rows = new ArrayList<>(mapper.messages(agent,user,session,before,System.currentTimeMillis()));
+        var replies = new HashMap<String, AgentMessageDO>();
+        for (var row : rows) if ("assistant".equals(row.getRole())) replies.put(row.getRunId(), row);
+        if (!replies.isEmpty()) {
+            for (String payload : mapper.memoryEvents(agent, user, session, List.copyOf(replies.keySet()))) {
+                var event = decodeEvent(payload);
+                var reply = replies.get(event.runId());
+                if (reply != null && event.runId().equals(event.rootRunId())) {
+                    String receipt = event.getMemoryReceipt();
+                    if (receipt != null) reply.getMemoryReceipts().add(receipt);
+                }
+            }
+        }
         Collections.reverse(rows);
         return rows;
     }

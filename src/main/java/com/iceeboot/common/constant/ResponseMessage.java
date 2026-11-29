@@ -268,6 +268,7 @@ public class ResponseMessage {
         public static final String MEMORY_USER_NOT_FOUND = "画像用户不存在或已删除";
         public static final String MEMORY_SCHEMA_CHANGE = "已有画像字段不可移除或更改类型";
         public static final String MEMORY_CHANGED = "记忆、策略或授权已更新，请刷新后重试";
+        public static final String MEMORY_ENTITY_AMBIGUOUS = "有多个同名实体，请使用用户记忆中显示的实体 ID";
         public static final String MEMORY_VALUE_INVALID = "画像字段或字段值不符合策略";
         public static final String SCHEDULE_NOT_FOUND = "定时任务不存在或无权访问";
         public static final String SCHEDULE_TIME_INVALID = "请选择未来的执行时间或有效的下一次触发时间";

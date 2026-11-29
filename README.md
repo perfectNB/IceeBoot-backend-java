@@ -2,6 +2,8 @@
 
 **简体中文** · [English](README.en.md)
 
+[完整图文使用手册](docs/handbook/README.md) · [后端开发文档目录](docs/README.md)
+
 IceeBoot 用 Java 21、Spring Boot 3.5.5 和 MyBatis-Plus 提供管理台 API。MySQL 保存用户、角色、权限、审批版本和运行记录；Redis 参与登录和缓存。AgentScope Java 负责装配模型、工具和沙箱，Quartz 驱动定时任务。
 
 | 目标 | 阅读顺序 |
@@ -203,6 +205,8 @@ curl -sS -X POST 'http://localhost:9000/iceeboot/api/v1/agent-console/agents/by-
 <a id="development"></a>
 ## 继续开发与排错
 
+按功能查阅服务端契约、验证方法和升级记录，请使用[后端开发文档目录](docs/README.md)。
+
 | 要扩展的功能 | 从这里开始 |
 | --- | --- |
 | 管理 API、数据对象与事务 | [Controller](src/main/java/com/iceeboot/framework/controller)、[Service](src/main/java/com/iceeboot/framework/service)、[DO](src/main/java/com/iceeboot/framework/entity)、[Mapper](src/main/java/com/iceeboot/framework/mapper)。输入使用 DTO 或查询对象，输出使用 VO。[开发约定](AGENTS.md) |
@@ -222,3 +226,29 @@ curl -sS -X POST 'http://localhost:9000/iceeboot/api/v1/agent-console/agents/by-
 | 需要查接口参数 | [本机 Swagger UI](http://localhost:9000/iceeboot/api/swagger-ui/index.html) 和 [OpenAPI JSON](http://localhost:9000/iceeboot/api/v3/api-docs)；如定义请求出现业务错误，可按响应中的 traceId 查服务日志，并与 Controller 的路径及 DTO 对照。 |
 
 [许可证](LICENSE)
+
+### 验证一次记忆写入，测量对话延迟
+
+在测试智能体的专属画像策略中启用一个文本字段（例如 `city`），保存并发布。用同一账号新建会话，说「请记住，我住在杭州」。查看回答下的记忆回执。若显示「已提交后台提取」，等任务完成后再开一个会话问「我住在哪个城市？」。回执分别展示召回、写入、待确认或后台提取的结果。会话标题旁的版本号可用于核对这一轮使用的发布版本。
+
+下图依次展示专属字段的保留策略、会话写入与召回，以及管理员展开单个用户后看到的实体关系。截图使用本地演示数据。选择用户、查看原话、设置别名以及晋升公共经验的步骤见[长期记忆开发指南](docs/agent-memory.md)。
+
+![为单个记忆字段设置保留期限](docs/screenshots/retention-policy.png)
+
+![本轮读写回执与已发布的会话版本](docs/screenshots/conversation-receipts.png)
+
+![管理员查看指定智能体下的用户与实体别名](docs/screenshots/user-entities.png)
+
+本地开发可以运行下面的集成基准。它使用 H2 和确定性模型，20 个用户各建一个独立会话，随后逐个验证后台写入的城市可以被对应用户召回。测试在本批对话结束后主动处理队列。
+
+```bash
+mvn -q -Dtest=AgentLatencyIT -Dbench.requests=20 -Dbench.concurrency=4 test
+```
+
+测量真实 HTTP 首字时，使用专用测试账号和已发布的测试智能体。将该账号的访问令牌设置在当前终端的 `ICEEBOOT_BENCH_TOKEN` 环境变量中。下面的请求会创建 12 个会话，并按智能体配置调用模型和沙箱。
+
+```bash
+python3 scripts/bench-agent.py --base-url http://localhost:9000/iceeboot --agent-code demo --requests 12 --concurrency 4
+```
+
+输出包含成功数、各类失败数以及成功请求的 P50/P95。首字从发出请求计到收到主智能体的第一段正文。沙箱冷启动仅统计新建实例。缺少样本会显示 null。要从 MySQL 8 查询指定智能体近 24 小时的服务端耗时，先运行 `SET @agent_code = 'demo'`，再在同一连接执行统计脚本。后台记忆指标从任务创建计到第一条自动生效的修改，包含排队时间。人工审核、无修改和失败任务均不进入该分位数。[耗时统计 SQL](docs/sql/agent-latency.sql)
