@@ -30,9 +30,9 @@ public class MemorySettingsService {
     public Rule rule(MemoryScope scope, long agent) {
         long owner = scope.policyAgent(agent);
         MemoryPolicyDO row = mapper.policy(scope.name(), owner);
-        if (row == null) return new Rule(scope, owner, 0, false, scope != MemoryScope.AGENT_USER, "", Map.of());
+        if (row == null) return new Rule(scope, owner, 0, false, scope != MemoryScope.AGENT_USER, "", Map.of(), false);
         return new Rule(scope, owner, row.getRevision(), row.isEnabled(), row.isReviewRequired(),
-                row.getPrompt(), json.map(row.getProfileSchema(), FieldType.class));
+                row.getPrompt(), json.map(row.getProfileSchema(), FieldType.class), row.isEntitiesEnabled());
     }
 
     @Transactional
@@ -49,6 +49,7 @@ public class MemorySettingsService {
         row.setAgentId(before.agentId());
         row.setRevision(before.revision());
         row.setEnabled(request.enabled());
+        row.setEntitiesEnabled(scope == MemoryScope.AGENT_USER && request.entitiesEnabled());
         row.setReviewRequired(scope == MemoryScope.AGENT || request.reviewRequired());
         row.setPrompt(request.prompt());
         row.setProfileSchema(json.json(request.fields()));

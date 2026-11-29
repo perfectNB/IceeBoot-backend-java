@@ -10,13 +10,21 @@ public final class MemoryData {
     public enum FieldType { TEXT, NUMBER, BOOLEAN }
 
     public record Rule(MemoryScope scope, long agentId, long revision, boolean enabled,
-                       boolean reviewRequired, String prompt, Map<String, FieldType> fields) {}
+                       boolean reviewRequired, String prompt, Map<String, FieldType> fields, boolean entitiesEnabled) {}
 
     public record Evidence(long messageId, String quote) {}
+    public record EntityFact(String name, String relation, String field, String value, Evidence evidence) {}
+    public record Knowledge(String title, String body, String sourceValue, boolean published) {}
+    public record Recall(String context, int count) {}
     public record Document(Map<String, String> values, Map<String, Evidence> evidence,
-                           Set<String> forgotten) {
+                           Set<String> forgotten, Map<String, EntityFact> entities, Map<String, Knowledge> knowledge, Set<String> forgottenEntities) {
+        public Document {
+            if (forgottenEntities == null) forgottenEntities = new LinkedHashSet<>();
+            if (entities == null) entities = new LinkedHashMap<>();
+            if (knowledge == null) knowledge = new LinkedHashMap<>();
+        }
         public Document() {
-            this(new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashSet<>());
+            this(new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashSet<>(), new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashSet<>());
         }
     }
 

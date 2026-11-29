@@ -234,7 +234,7 @@ class AgentMemoryIntegrationTest {
     }
 
     @Test void personalApiCannotBeUsedToChangePublicMemoryOrPlatformPolicy() {
-        var controller = new com.iceeboot.framework.controller.agent.AgentMemoryController(settings, profiles, changes, f.store);
+        var controller = new com.iceeboot.framework.controller.agent.AgentMemoryController(settings, profiles, changes, f.store, f.memoryAuth);
         assertThatThrownBy(() -> controller.edit(AGENT, id, "city", new MemoryRequest.FieldDTO(0, "任意值")))
                 .isInstanceOf(com.iceeboot.common.exception.IceeBootException.class);
         assertThatThrownBy(() -> controller.review(AGENT, id, 1, new MemoryRequest.ReviewDTO(true)))
@@ -299,5 +299,63 @@ class AgentMemoryIntegrationTest {
         changes.complete(job, 2, result);
         changes.complete(job, 2, result);
         assertThat(f.jdbc.queryForObject("SELECT COUNT(*) FROM t_agent_memory_change", Long.class)).isOne();
+    }
+    @Test void commandsUseTheAuthenticatedUtteranceAndReturnReceiptsWithoutValues() {
+        enable(AGENT_USER);
+        f.publish(agent);
+        when(f.memoryAuth.hasUserPermissions(7L, List.of("ai:memory:edit:api"), true)).thenReturn(true);
+        when(f.memoryAuth.hasUserPermissions(7L, List.of("ai:memory:forget:api"), true)).thenReturn(true);
+        chat("把我的城市改为成都", "correct");
+        assertThat(profiles.view(AGENT_USER, id, "7").values()).containsEntry("city", "成都");
+        var run = f.conversations().messages(id, "7", "correct", Long.MAX_VALUE).getFirst().getRunId();
+        var events = f.conversations().progress(id, "7", "correct", run).stream()
+                .filter(e -> e.type() == com.iceeboot.framework.enums.agent.AgentProgressType.MEMORY).toList();
+        assertThat(events).extracting(AgentProgress::title).contains("已纠正 · city", "本次召回 1 项长期记忆");
+        assertThat(events.toString()).doesNotContain("成都");
+        chat("如果我说「忘记我的城市」会怎么样？", "question");
+        assertThat(profiles.view(AGENT_USER, id, "7").values()).containsEntry("city", "成都");
+        chat("忘记我的城市", "forget");
+        assertThat(profiles.view(AGENT_USER, id, "7").forgottenFields()).contains("city");
+        assertThat(profiles.view(AGENT_USER, id, "8").forgottenFields()).isEmpty();
+    }
+
+    @Test void relatedEntitiesNeedDirectEvidenceAndStayWithinOneOwnerAndRelease() {
+        var fields = Map.of("city", FieldType.TEXT);
+        settings.save(AGENT_USER, id, new MemoryRequest.PolicyDTO(0, true, false, "记录用户提供的居住地", fields, true));
+        var release = f.publish(agent);
+        String quote = "我的女儿小禾住在成都";
+        chat(quote, "entity");
+        var run = f.conversations().messages(id, "7", "entity", Long.MAX_VALUE).getFirst().getRunId();
+        var turns = f.memoryTurns();
+        turns.rememberEntity(release, "7", "entity", run, "小禾", "女儿", "city", "成都", quote);
+        assertThatThrownBy(() -> turns.rememberEntity(release, "8", "entity", run, "小禾", "女儿", "city", "成都", quote));
+        assertThatThrownBy(() -> turns.rememberEntity(release, "7", "entity", run, "小禾", "女儿", "city", "上海", quote));
+        assertThat(turns.read(release, "7", "我的女儿住在哪里").context()).contains("成都");
+        assertThat(turns.read(release, "7", "今天天气如何").context()).doesNotContain("成都");
+        assertThat(turns.read(release, "8", "小禾").count()).isZero();
+        assertThat(profiles.view(AGENT_USER, id, "7").values()).isEmpty();
+        when(f.memoryAuth.hasUserPermissions(7L, List.of("ai:memory:forget:api"), true)).thenReturn(true);
+        chat("忘记实体 小禾", "forget_entity");
+        assertThat(turns.read(release, "7", "小禾").count()).isZero();
+        assertThatThrownBy(() -> turns.rememberEntity(release, "7", "entity", run, "小禾", "女儿", "city", "成都", quote));
+        settings.save(AGENT_USER, id, new MemoryRequest.PolicyDTO(1, true, false, "记录用户提供的居住地", fields, false));
+        assertThatThrownBy(() -> turns.rememberEntity(release, "7", "entity", run, "小禾", "女儿", "city", "成都", quote));
+    }
+
+    @Test void promotionOnlyPublishesAnUnchangedSavedDraftAndTracksItsSource() {
+        enable(AGENT);
+        var release = f.publish(agent);
+        profiles.edit(AGENT, id, "1", "language", "Java", 0);
+        String title = "编译环境";
+        String body = "使用 JDK 21";
+        var draft = new MemoryRequest.KnowledgeDTO(2, title, body, false);
+        assertThatThrownBy(() -> profiles.knowledge(id, "1", "language", new MemoryRequest.KnowledgeDTO(2, title, body, true)));
+        profiles.knowledge(id, "1", "language", draft);
+        assertThat(f.memoryTurns().read(release, "8", title).context()).doesNotContain(body);
+        assertThatThrownBy(() -> profiles.knowledge(id, "1", "language", new MemoryRequest.KnowledgeDTO(3, title, "改写", true)));
+        profiles.knowledge(id, "1", "language", new MemoryRequest.KnowledgeDTO(3, title, body, true));
+        assertThat(f.memoryTurns().read(release, "8", title).context()).contains(body);
+        profiles.edit(AGENT, id, "1", "language", "Kotlin", 4);
+        assertThat(f.memoryTurns().read(release, "8", title).context()).doesNotContain(body);
     }
 }

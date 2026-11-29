@@ -192,13 +192,16 @@ class AgentFixture {
                 new com.iceeboot.framework.service.agent.support.AgentJsonCodec(json), store);
     }
 
+    final com.iceeboot.framework.service.system.IAuthCacheService memoryAuth =
+            org.mockito.Mockito.mock(com.iceeboot.framework.service.system.IAuthCacheService.class);
+
     com.iceeboot.framework.service.agent.memory.MemoryTurnService memoryTurns() {
         var profiles = session.getMapper(com.iceeboot.framework.mapper.agent.AgentMemoryMapper.class);
         var jobs = session.getMapper(com.iceeboot.framework.mapper.agent.AgentMemoryJobMapper.class);
         var codec = new com.iceeboot.framework.service.agent.support.AgentJsonCodec(json);
         var memory = new com.iceeboot.framework.service.agent.memory.MemoryProfileService(profiles, jobs, memorySettings(), codec, secrets);
         var changes = new com.iceeboot.framework.service.agent.memory.MemoryChangeService(profiles, jobs, memorySettings(), memory, codec, secrets);
-        return transactional(new com.iceeboot.framework.service.agent.memory.MemoryTurnService(memory, memorySettings(), changes, conversationMapper(), codec),
+        return transactional(new com.iceeboot.framework.service.agent.memory.MemoryTurnService(memory, memorySettings(), changes, conversationMapper(), codec, memoryAuth),
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
     }
 

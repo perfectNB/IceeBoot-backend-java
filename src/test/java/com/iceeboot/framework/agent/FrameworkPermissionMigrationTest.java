@@ -68,10 +68,10 @@ class FrameworkPermissionMigrationTest {
         List<Map<String, Object>> before = rbacSnapshot(jdbc);
         migrations.migratePermissions();
         assertSameSnapshot(before, rbacSnapshot(jdbc));
-        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_agent_schema_history")).isEqualTo(37);
+        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_agent_schema_history")).isEqualTo(39);
 
         List<Endpoint> expected = catalog();
-        assertThat(expected).hasSize(279);
+        assertThat(expected).hasSize(280);
         assertThat(expected.stream().map(Endpoint::key)).doesNotHaveDuplicates();
         assertThat(expected.stream().map(Endpoint::code)).doesNotHaveDuplicates();
         assertThat(dynamicControllerEndpoints()).containsExactlyInAnyOrderElementsOf(
@@ -224,7 +224,7 @@ class FrameworkPermissionMigrationTest {
         migrations.migratePermissions();
         assertThat(count(jdbc, "SELECT COUNT(*) FROM t_menu WHERE name='AgentMemory' AND hidden=0 AND title='通用画像' AND status='active' AND del_flag=0")).isEqualTo(1);
         assertThat(count(jdbc, "SELECT COUNT(*) FROM t_menu WHERE name='AgentMemory' AND status='inactive' AND del_flag=0")).isZero();
-        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_permission WHERE code LIKE 'ai:memory:%' AND type='api' AND status='active' AND del_flag=0")).isEqualTo(24);
+        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_permission WHERE code LIKE 'ai:memory:%' AND type='api' AND status='active' AND del_flag=0")).isEqualTo(25);
         var before = rbacSnapshot(jdbc);
         // 重现旧版升级至新版；只改变菜单入口，不改变已授权的角色关联。
         jdbc.update("DELETE FROM t_agent_schema_history WHERE version IN (18,19)");

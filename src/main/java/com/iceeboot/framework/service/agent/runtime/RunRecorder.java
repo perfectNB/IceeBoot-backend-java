@@ -93,7 +93,7 @@ public final class RunRecorder implements MiddlewareBase {
                 stages.put("tool:" + call.getId(),new Stage("工具 · " + call.getName(),System.nanoTime()));
                 String title = call.getName().equals("load_skill_through_path") ? "加载技能" : call.getName().startsWith("agent_") ? "委派子智能体" : "调用工具";
                 progress(AgentProgressType.TOOL_STARTED, title + " · " + call.getName(),
-                        com.iceeboot.framework.service.agent.support.AgentProgressPreview.input(call.getInput()), call.getId(), call.getName(), "RUNNING");
+                        DatabaseMemoryTools.reserved(call.getName()) ? "" : com.iceeboot.framework.service.agent.support.AgentProgressPreview.input(call.getInput()), call.getId(), call.getName(), "RUNNING");
             }
             return next.apply(input);
         });

@@ -23,6 +23,8 @@ public class MemoryTurnService {
     private final AgentConversationMapper messages;
     private final AgentJsonCodec json;
 
+    private final com.iceeboot.framework.service.system.IAuthCacheService auth;
+
     public boolean enabled(PublishedAgent release, String user) {
         long agent = release.agent().id();
         for (Rule rule : release.memoryRules()) {
@@ -34,19 +36,26 @@ public class MemoryTurnService {
     }
 
     @Transactional
-    public String read(PublishedAgent release, String user) {
-        Turn turn = prepare(release, user);
+    public Recall read(PublishedAgent release, String user, String question) {
+        var selection = new MemorySelection(question);
+        Turn turn = prepare(release, user, selection);
         var writable = new LinkedHashMap<MemoryScope, Object>();
         for (Target t : turn.targets()) {
             var fields = new TreeMap<>(t.rule().fields());
             fields.keySet().retainAll(t.writable());
             writable.put(t.rule().scope(), Map.of("fields", fields, "instructions", t.rule().prompt()));
         }
-        return json.json(Map.of("values", turn.values(), "writable", writable));
+        var selected = selection.select(json);
+        int count = selected.values().stream().mapToInt(Map::size).sum();
+        return new Recall(json.json(Map.of("values", selected, "writable", writable)), count);
     }
 
     @Transactional
     public Turn prepare(PublishedAgent release, String user) {
+        return prepare(release, user, null);
+    }
+
+    private Turn prepare(PublishedAgent release, String user, MemorySelection selection) {
         long agent = release.agent().id();
         var visible = new LinkedHashMap<MemoryScope, Map<String, String>>();
         var targets = new ArrayList<Target>();
@@ -75,7 +84,20 @@ public class MemoryTurnService {
             values.keySet().retainAll(readable);
             values.keySet().retainAll(rule.fields().keySet());
             values.keySet().removeAll(doc.forgotten());
-            if (!values.isEmpty()) {
+            if (selection != null) {
+                values.forEach((key, value) -> selection.field(scope, key, value));
+                if (scope == MemoryScope.AGENT_USER && rule.entitiesEnabled() && live.entitiesEnabled()) {
+                    for (var entry : doc.entities().entrySet()) {
+                        var fact = entry.getValue();
+                        if (readable.contains(fact.field()))
+                            selection.entity(entry.getKey(), fact.name(), fact.relation(), fact.field(), fact.value());
+                    }
+                }
+                if (scope == MemoryScope.AGENT) doc.knowledge().forEach((field, note) -> {
+                    if (note.published() && Objects.equals(values.get(field), note.sourceValue()))
+                        selection.article(field, note.title(), note.body());
+                });
+            } else if (!values.isEmpty()) {
                 // 优先保留专属偏好，其次为通用偏好，最后才是公共经验。
                 var limited = new LinkedHashMap<String, String>();
                 visible.put(scope, limited);
@@ -93,6 +115,58 @@ public class MemoryTurnService {
                     row == null ? 0 : row.getForgetEpoch(), writable, grantRevision, live.revision()));
         }
         return new Turn(visible, targets);
+    }
+
+    private Source source(long agent, String user, String session, String run) {
+        return messages.turn(agent, user, session, run).stream().filter(row -> "user".equals(row.getRole()))
+                .findFirst().map(row -> new Source(row.getId(), row.getContent()))
+                .orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.PERMISSION_DENIED));
+    }
+
+    private Rule releasedPrivate(PublishedAgent release) {
+        return release.memoryRules().stream().filter(r -> r.scope() == MemoryScope.AGENT_USER && r.enabled()).findFirst().orElse(null);
+    }
+
+    @Transactional
+    public String command(PublishedAgent release, String user, String session, String run, String question) {
+        var action = MemoryCommand.parse(question);
+        if (action == null) return "";
+        long agent = release.agent().id();
+        var rule = releasedPrivate(release);
+        var live = settings.rule(MemoryScope.AGENT_USER, agent);
+        if (rule == null || !live.enabled()) return "";
+        boolean forgetting = action.value() == null;
+        String permission = forgetting ? "ai:memory:forget:api" : "ai:memory:edit:api";
+        var message = source(agent, user, session, run);
+        if (!auth.hasUserPermissions(Long.valueOf(user), List.of(permission), true)
+                || !message.text().strip().equals(question.strip()))
+            throw new IceeBootException(ResponseMessage.Agent.PERMISSION_DENIED);
+        if (action.entity()) {
+            boolean removed = profiles.forgetEntity(agent, user, action.target(), live);
+            return removed ? "已忘记关联实体" : "没有此实体的记忆";
+        }
+        String field = MemorySelection.resolve(action.target(), rule.fields().keySet());
+        if (field == null) return "没有可操作的画像字段";
+        profiles.editInTurn(live, user, field, action.value(), message);
+        return (forgetting ? "已忘记 · " : "已纠正 · ") + field;
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public String rememberEntity(PublishedAgent release, String user, String session, String run,
+                                 String name, String relation, String field, String value, String quote) {
+        long agent = release.agent().id();
+        var rule = releasedPrivate(release);
+        var live = settings.rule(MemoryScope.AGENT_USER, agent);
+        if (rule == null || !rule.entitiesEnabled() || rule.reviewRequired() || !live.enabled() || !live.entitiesEnabled()
+                || live.reviewRequired() || !rule.fields().containsKey(field))
+            throw new IceeBootException(ResponseMessage.Agent.PERMISSION_DENIED);
+        var message = source(agent, user, session, run);
+        if (name.isBlank() || name.length() > 64 || relation.isBlank() || relation.length() > 64
+                || !MemoryProfileService.validValue(rule.fields().get(field), value) || quote.length() > 400
+                || !message.text().contains(quote) || !quote.contains(name) || !quote.contains(relation) || !quote.contains(value))
+            throw new IceeBootException(ResponseMessage.Agent.MEMORY_VALUE_INVALID);
+        profiles.saveEntity(live, agent, user, session, run, release.releaseId(), new EntityFact(name, relation, field, value, new Evidence(message.messageId(), quote)));
+        return "已保存实体记忆";
     }
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)

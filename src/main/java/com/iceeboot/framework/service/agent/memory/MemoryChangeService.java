@@ -173,7 +173,7 @@ public class MemoryChangeService {
         Rule current = settings.rule(previous.scope(), job.getSourceAgentId());
         return current.enabled() && !current.reviewRequired()
                 && current.revision() == previous.revision() + 1
-                && current.fields().equals(previous.fields()) && current.prompt().equals(previous.prompt());
+                && current.entitiesEnabled() == previous.entitiesEnabled() && current.fields().equals(previous.fields()) && current.prompt().equals(previous.prompt());
     }
 
     private boolean reviewOwned(MemoryScope scope, long agent, String user, String actor, long changeId, boolean approve) {
