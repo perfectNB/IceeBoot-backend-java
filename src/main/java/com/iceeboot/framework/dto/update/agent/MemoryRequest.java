@@ -9,7 +9,11 @@ public final class MemoryRequest {
 
     public record PolicyDTO(@PositiveOrZero long revision, boolean enabled, boolean reviewRequired,
                          @NotBlank @Size(max = 4000) String prompt,
-                         @NotEmpty @Size(max = 32) Map<@Pattern(regexp = "[a-z][a-z0-9_]{0,47}") String, @NotNull FieldType> fields, boolean entitiesEnabled) {
+                         @NotEmpty @Size(max = 32) Map<@Pattern(regexp = "[a-z][a-z0-9_]{0,47}") String, @NotNull FieldType> fields, boolean entitiesEnabled,
+                         boolean backgroundExtraction, @Size(max=32) Map<String,@NotNull @Min(1) @Max(3650) Integer> expiryDays) {
+        public PolicyDTO(long revision, boolean enabled, boolean reviewRequired, String prompt, Map<String, FieldType> fields, boolean entitiesEnabled) {
+            this(revision, enabled, reviewRequired, prompt, fields, entitiesEnabled, false, Map.of());
+        }
         public PolicyDTO(long revision, boolean enabled, boolean reviewRequired, String prompt, Map<String, FieldType> fields) {
             this(revision, enabled, reviewRequired, prompt, fields, false);
         }

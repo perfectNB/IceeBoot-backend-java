@@ -47,16 +47,17 @@ public class MemoryProfileService {
         var row = find(scope, agent, user);
         if (row == null) return new MemoryView.Profile(0, Map.of(), settings.rule(scope, agent).fields(), Set.of());
         Document data = document(row);
+        long now = System.currentTimeMillis();
         var rule = settings.rule(scope, agent);
         var entities = rule.entitiesEnabled() ? data.entities().values().stream()
-                .filter(f -> rule.fields().containsKey(f.field()))
-                .map(f -> new MemoryView.Entity(f.name(), f.relation(), f.field(), f.value())).toList() : List.<MemoryView.Entity>of();
+                .filter(f -> f.active(now) && rule.fields().containsKey(f.field()))
+                .map(f -> new MemoryView.Entity(f.name(), f.relation(), f.field(), f.value(), MemoryEntities.id(f), MemoryEntities.aliases(data, f))).toList() : List.<MemoryView.Entity>of();
         var knowledge = new LinkedHashMap<String, MemoryView.Article>();
         data.knowledge().forEach((field, note) -> {
-            if (Objects.equals(data.values().get(field), note.sourceValue()))
+            if (!data.expired(field, now) && Objects.equals(data.values().get(field), note.sourceValue()))
                 knowledge.put(field, new MemoryView.Article(note.title(), note.body(), note.published()));
         });
-        return new MemoryView.Profile(row.getRevision(), data.values(), rule.fields(), data.forgotten(), entities, knowledge);
+        return new MemoryView.Profile(row.getRevision(), data.values(), rule.fields(), data.forgotten(), entities, knowledge, MemoryTimeline.details(data, scope != MemoryScope.AGENT, now));
     }
 
     /** 由用户操作触发。null 表示永久忽略该字段，只有用户手动填写才能恢复。 */
@@ -84,7 +85,7 @@ public class MemoryProfileService {
         applyField(row, data, policy, user, actor, field, value, new Evidence(0, "手动设置"), administrative);
     }
 
-    void editInTurn(Rule rule, String user, String field, String value, Source source) {
+    void editInTurn(Rule rule, String user, String field, String value, Source source, String session) {
         if (value != null && !validValue(rule.fields().get(field), value)) throw invalid();
         var owner = ensure(rule.scope(), rule.agentId(), user);
         var row = profiles.lockProfile(owner.getId());
@@ -94,7 +95,7 @@ public class MemoryProfileService {
         var previous = data.evidence().get(field);
         if (previous != null && previous.messageId() > source.messageId()) throw invalid();
         if (value == null && data.forgotten().contains(field)) return;
-        applyField(row, data, rule, user, user, field, value, new Evidence(source.messageId(), source.text()), false);
+        applyField(row, data, rule, user, user, field, value, new Evidence(source.messageId(), source.text(), session, System.currentTimeMillis()), false);
     }
 
     private void applyField(MemoryProfileDO row, Document data, Rule policy, String user, String actor,
@@ -121,7 +122,7 @@ public class MemoryProfileService {
         Rule policy = settings.rule(MemoryScope.AGENT, agent);
         Document data = document(row);
         String source = data.values().get(field);
-        if (!policy.enabled() || !policy.fields().containsKey(field) || source == null || data.forgotten().contains(field)) throw invalid();
+        if (!policy.enabled() || !policy.fields().containsKey(field) || source == null || data.expired(field, System.currentTimeMillis()) || data.forgotten().contains(field)) throw invalid();
         var draft = new Knowledge(request.title().strip(), request.body().strip(), source, false);
         if (request.publish() && !draft.equals(data.knowledge().get(field))) throw invalid();
         var note = new Knowledge(draft.title(), draft.body(), source, request.publish());
@@ -139,10 +140,37 @@ public class MemoryProfileService {
         MemorySettingsService.checkRevision("ACTIVE".equals(row.getStatus())
                 && Objects.equals(profiles.lockPolicy(rule.scope().name(), agent), rule.revision()));
         var data = document(row);
-        if (!data.entities().values().removeIf(fact -> fact.name().equals(name))) return false;
-        data.forgottenEntities().add(entityDigest(name));
+        var match = MemoryEntities.resolve(data, name, null);
+        if (match.isEmpty()) return false;
+        String id = MemoryEntities.id(match.get());
+        data.entities().values().removeIf(fact -> MemoryEntities.id(fact).equals(id));
+        for (String alias : data.aliases().getOrDefault(id, Set.of()))
+            data.forgottenEntities().add(entityDigest(alias + "\0" + match.get().relation()));
+        data.aliases().remove(id);
+        data.forgottenEntities().add(id);
         persistEdit(row, data, rule, user, user, "entity", Map.of("forgetEntity", true), true, false);
         return true;
+    }
+
+    void alias(Rule rule, String user, String name, String relation, String alias, String reference) {
+        var row = profiles.current(rule.scope().name(), rule.agentId(), user);
+        if (row == null || !"ACTIVE".equals(row.getStatus())) throw invalid();
+        MemorySettingsService.checkRevision(Objects.equals(profiles.lockPolicy(rule.scope().name(), rule.agentId()), rule.revision()));
+        var data = document(row);
+        var fact = MemoryEntities.resolve(data, name, relation).orElseThrow(MemoryProfileService::invalid);
+        if (reference == null || !reference.contains(name) || !fact.active(System.currentTimeMillis())) throw invalid();
+        var mentioned = data.entities().values().stream().filter(e -> e.active(System.currentTimeMillis()) && reference.contains(e.name())).toList();
+        boolean specific = mentioned.stream().anyMatch(e -> reference.contains(e.relation()));
+        var identities = mentioned.stream().filter(e -> !specific || reference.contains(e.relation()))
+                .map(MemoryEntities::id).distinct().toList();
+        if (!identities.equals(List.of(MemoryEntities.id(fact)))) throw invalid();
+        var other = MemoryEntities.resolve(data, alias, relation);
+        if (other.isPresent() && !MemoryEntities.id(other.get()).equals(MemoryEntities.id(fact))) throw invalid();
+        var aliases = data.aliases().computeIfAbsent(MemoryEntities.id(fact), ignored -> new LinkedHashSet<>());
+        if (aliases.contains(alias) || alias.equals(fact.name())) return;
+        if (aliases.size() >= 16) throw invalid();
+        aliases.add(alias);
+        persistEdit(row, data, rule, user, user, "alias", Map.of("entityId", MemoryEntities.id(fact), "alias", alias), false, false);
     }
 
     void saveEntity(Rule rule, long agent, String user, String session, String run, String release, EntityFact fact) {
@@ -151,10 +179,14 @@ public class MemoryProfileService {
         MemorySettingsService.checkRevision(Objects.equals(profiles.lockPolicy(rule.scope().name(), agent), rule.revision()));
         if (!"ACTIVE".equals(row.getStatus())) throw invalid();
         var data = document(row);
+        var canonical = MemoryEntities.resolve(data, fact.name(), fact.relation());
+        if (canonical.isPresent()) fact = new EntityFact(canonical.get().name(), fact.relation(), fact.field(), fact.value(), fact.evidence(), fact.expiresAt());
         String key = json.json(List.of(fact.name(), fact.relation(), fact.field()));
         var prior = data.entities().get(key);
-        if (data.forgottenEntities().contains(entityDigest(fact.name())) || (prior == null && data.entities().size() >= 128)) throw invalid();
-        if (fact.equals(prior)) return;
+        if (data.forgottenEntities().contains(MemoryEntities.id(fact))
+                || data.forgottenEntities().contains(entityDigest(fact.name() + "\0" + fact.relation()))
+                || data.forgottenEntities().contains(entityDigest(fact.name())) || (prior == null && data.entities().size() >= 128)) throw invalid();
+        if (prior != null && prior.evidence().messageId() == fact.evidence().messageId() && prior.value().equals(fact.value())) return;
         if (prior != null && prior.evidence().messageId() >= fact.evidence().messageId()) throw invalid();
         data.entities().put(key, fact);
         var job = new MemoryJobDO();
@@ -214,6 +246,7 @@ public class MemoryProfileService {
     }
 
     void write(MemoryProfileDO row, Document data, boolean forgot, MemoryChangeDO change, String actor) {
+        MemoryTimeline.record(document(row), data, settings.rule(MemoryScope.valueOf(row.getScope()), row.getAgentId()), System.currentTimeMillis(), row.getRevision() + 1);
         data.knowledge().entrySet().removeIf(e -> !Objects.equals(data.values().get(e.getKey()), e.getValue().sourceValue()));
         MemorySettingsService.checkRevision(profiles.replace(row.getId(), row.getRevision(), encrypt(data), forgot ? 1 : 0) == 1);
         profiles.decide(change.getId(), "APPLIED", row.getRevision() + 1, actor, System.currentTimeMillis());

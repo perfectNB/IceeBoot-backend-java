@@ -264,6 +264,7 @@ public final class RunRecorder implements MiddlewareBase {
                 for(String key:List.copyOf(reasoning.keySet())) completeReasoning(key,status);
                 if (!status.equals("SUCCEEDED") && output.isEmpty()) output = partialOutput();
                 store.finishRun(id, status, output, error);
+                if (memory != null && status.equals("SUCCEEDED")) memory.finishExtraction();
                 progress(AgentProgressType.AGENT_FINISHED, snapshot.agent().name() + (status.equals("SUCCEEDED") ? " · 处理完成" : " · " + error),
                         parentId.isEmpty() ? "" : com.iceeboot.framework.service.agent.support.AgentProgressPreview.text(output), "", "", status);
                 progressClosed = true;

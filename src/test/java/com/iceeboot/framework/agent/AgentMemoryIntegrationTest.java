@@ -358,4 +358,79 @@ class AgentMemoryIntegrationTest {
         profiles.edit(AGENT, id, "1", "language", "Kotlin", 4);
         assertThat(f.memoryTurns().read(release, "8", title).context()).doesNotContain(body);
     }
+
+    @Test void missedToolCallQueuesOnlyAuthorizedFieldsAndSupportsHistoricalRecall() {
+        settings.save(AGENT_USER, id, new MemoryRequest.PolicyDTO(0, true, false, "记录城市", Map.of("city", FieldType.TEXT),
+                false, true, Map.of("city", 2)));
+        var release = f.publish(agent);
+        chat("我以前住成都，现在住杭州", "move");
+        assertThat(jobs.next(System.currentTimeMillis())).isNotNull();
+        reply(f.store.json(new Extraction(List.of(new Suggestion(AGENT_USER, "city", "杭州", "现在住杭州", "成都", "以前住成都")))));
+        worker.poll();
+        var turns = f.memoryTurns();
+        assertThat(turns.read(release, "7", "我现在的城市").context()).contains("杭州").doesNotContain("成都");
+        assertThat(turns.read(release, "7", "我以前的城市").context()).contains("成都");
+        assertThat(turns.read(release, "8", "我以前的城市").count()).isZero();
+        var detail = profiles.view(AGENT_USER, id, "7").details().get("city");
+        assertThat(detail.source().session()).isEqualTo("move");
+        assertThat(detail.source().quote()).isEqualTo("现在住杭州");
+        assertThat(detail.expiresAt()).isGreaterThan(System.currentTimeMillis());
+        assertThat(turns.read(release, "7", "城市").matches()).anyMatch(line -> line.contains("city") && line.contains("匹配"));
+        var row = f.mapper(AgentMemoryMapper.class).profile("AGENT_USER", id, "7");
+        var doc = new AgentJsonCodec(f.json).read(f.secrets.decrypt(row.getProfileCiphertext()), Document.class);
+        doc.expiresAt().put("city", 1L);
+        f.mapper(AgentMemoryMapper.class).replace(row.getId(), row.getRevision(), f.secrets.encrypt(f.store.json(doc)), 0);
+        assertThat(turns.read(release, "7", "以前住哪里").count()).isZero();
+        assertThat(profiles.view(AGENT_USER, id, "7").details().get("city").archived()).isTrue();
+    }
+
+    @Test void explicitOptOutSkipsBothExtractionPaths() {
+        settings.save(AGENT_USER, id, new MemoryRequest.PolicyDTO(0, true, false, "记录城市",
+                Map.of("city", FieldType.TEXT), false, true, Map.of()));
+        var release = f.publish(agent);
+        String text = "我住在杭州，请不要保存这条信息";
+        chat(text, "private");
+        assertThat(jobs.next(System.currentTimeMillis())).isNull();
+        String run = f.conversations().messages(id, "7", "private", Long.MAX_VALUE).getLast().getRunId();
+        assertThatThrownBy(() -> f.memoryTurns().update(release, "7", "private", run,
+                new Suggestion(AGENT_USER, "city", "杭州", "我住在杭州"))).isInstanceOf(RuntimeException.class);
+        assertThat(profiles.view(AGENT_USER, id, "7").values()).isEmpty();
+    }
+
+    @Test void queuedSourceCannotRestoreForgottenField() {
+        settings.save(AGENT_USER, id, new MemoryRequest.PolicyDTO(0, true, false, "提取语言",
+                Map.of("language", FieldType.TEXT), false, true, Map.of()));
+        f.publish(agent);
+        chat("我使用 Java", "missed");
+        var before = profiles.view(AGENT_USER, id, "7");
+        profiles.edit(AGENT_USER, id, "7", "language", null, before.revision());
+        extract(AGENT_USER);
+        assertThat(profiles.view(AGENT_USER, id, "7").values()).isEmpty();
+        assertThat(profiles.view(AGENT_USER, id, "7").forgottenFields()).contains("language");
+    }
+
+    @Test void namesakesAreIndependentAndAnUnambiguousAliasWorksAcrossSessions() {
+        var fields = Map.of("city", FieldType.TEXT);
+        settings.save(AGENT_USER, id, new MemoryRequest.PolicyDTO(0,true,false,"记录居住地",fields,true));
+        var release = f.publish(agent);
+        var turns = f.memoryTurns();
+        for (var pair : Map.of("女儿","成都","同事","北京").entrySet()) {
+            String text = "我的" + pair.getKey() + "小禾住在" + pair.getValue();
+            chat(text, "people");
+            String run = f.conversations().messages(id,"7","people",Long.MAX_VALUE).getLast().getRunId();
+            turns.rememberEntity(release, "7", "people", run, "小禾", pair.getKey(), "city", pair.getValue(), text);
+        }
+        chat("我的女儿小禾也叫果果", "alias");
+        String run = f.conversations().messages(id,"7","alias",Long.MAX_VALUE).getLast().getRunId();
+        turns.alias(release,"7","alias",run,"小禾","女儿","果果","我的女儿小禾也叫果果");
+        assertThat(turns.read(release,"7","果果住在哪儿").context()).contains("成都").doesNotContain("北京");
+        assertThat(turns.read(release,"8","果果住在哪儿").count()).isZero();
+        var entities = profiles.view(AGENT_USER,id,"7").entities();
+        assertThat(entities.stream().map(e -> e.id()).distinct()).hasSize(2);
+        when(f.memoryAuth.hasUserPermissions(7L,List.of("ai:memory:forget:api"),true)).thenReturn(true);
+        assertThatThrownBy(() -> chat("忘记实体 小禾","ambiguous"));
+        assertThat(profiles.view(AGENT_USER,id,"7").entities()).hasSize(2);
+        chat("忘记实体 果果","unique");
+        assertThat(profiles.view(AGENT_USER,id,"7").entities()).singleElement().satisfies(e -> assertThat(e.relation()).isEqualTo("同事"));
+    }
 }

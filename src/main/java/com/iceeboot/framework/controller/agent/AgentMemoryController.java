@@ -55,7 +55,7 @@ public class AgentMemoryController {
 
     private R<MemoryView.Policy> policyView(MemoryScope scope, long agent) {
         var rule = settings.rule(scope, agent);
-        return R.ok(new MemoryView.Policy(rule.revision(), rule.enabled(), rule.reviewRequired(), rule.prompt(), rule.fields(), rule.entitiesEnabled()));
+        return R.ok(new MemoryView.Policy(rule.revision(), rule.enabled(), rule.reviewRequired(), rule.prompt(), rule.fields(), rule.entitiesEnabled(), rule.backgroundExtraction(), rule.expiryDays()));
     }
 
     @PutMapping("/policies/{scope}/{agent}")
@@ -93,7 +93,7 @@ public class AgentMemoryController {
             var published = new java.util.LinkedHashMap<>(profile.knowledge());
             published.values().removeIf(note -> !note.published());
             profile = new MemoryView.Profile(profile.revision(), profile.values(), profile.fields(),
-                    profile.forgottenFields(), profile.entities(), published);
+                    profile.forgottenFields(), profile.entities(), published, profile.details());
         }
         return R.ok(profile);
     }

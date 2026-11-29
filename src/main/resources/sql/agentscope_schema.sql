@@ -295,6 +295,8 @@ CREATE TABLE IF NOT EXISTS t_agent_memory_policy (
  model_config_id BIGINT NOT NULL,
  enabled TINYINT NOT NULL DEFAULT 0,
  review_required TINYINT NOT NULL DEFAULT 1,
+ background_extraction TINYINT NOT NULL DEFAULT 0,
+ expiry_days TEXT NULL,
  entities_enabled TINYINT NOT NULL DEFAULT 0,
  revision BIGINT NOT NULL DEFAULT 1,
  create_time DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

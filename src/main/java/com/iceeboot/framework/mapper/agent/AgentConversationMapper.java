@@ -9,6 +9,10 @@ import java.util.List;
 public interface AgentConversationMapper {
     @Select("SELECT * FROM t_agent_message WHERE agent_id=#{agent} AND user_id=#{user} AND session_id=#{session} AND run_id=#{run} ORDER BY id")
     List<AgentMessageDO> turn(@Param("agent") long agent,@Param("user") String user,@Param("session") String session,@Param("run") String run);
+    @Select("SELECT content FROM t_agent_message WHERE agent_id=#{agent} AND user_id=#{user} AND session_id=#{session}"
+            + " AND role='user' AND id<#{before} ORDER BY id DESC LIMIT 1")
+    String previousUserText(long agent, String user, String session, long before);
+
     @Insert("INSERT INTO t_agent_progress(root_run_id,sequence_no,payload) VALUES(#{root},#{sequence},#{payload})")
     int insertProgress(@Param("root") String root, @Param("sequence") long sequence, @Param("payload") String payload);
 

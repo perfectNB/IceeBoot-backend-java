@@ -201,7 +201,9 @@ class AgentFixture {
         var codec = new com.iceeboot.framework.service.agent.support.AgentJsonCodec(json);
         var memory = new com.iceeboot.framework.service.agent.memory.MemoryProfileService(profiles, jobs, memorySettings(), codec, secrets);
         var changes = new com.iceeboot.framework.service.agent.memory.MemoryChangeService(profiles, jobs, memorySettings(), memory, codec, secrets);
-        return transactional(new com.iceeboot.framework.service.agent.memory.MemoryTurnService(memory, memorySettings(), changes, conversationMapper(), codec, memoryAuth),
+        var tx = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource());
+        var candidates = transactional(new com.iceeboot.framework.service.agent.memory.MemoryCandidateReader(memory, memorySettings(), codec), tx);
+        return transactional(new com.iceeboot.framework.service.agent.memory.MemoryTurnService(candidates, memory, memorySettings(), changes, conversationMapper(), codec, new com.iceeboot.framework.service.agent.memory.MemoryVectorSearch(json, "", "", "", 0.65), memoryAuth),
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
     }
 

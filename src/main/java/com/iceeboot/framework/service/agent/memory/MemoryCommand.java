@@ -12,6 +12,14 @@ record MemoryCommand(String target, String value, boolean entity) {
     private static final Pattern FORGET_ENTITY = Pattern.compile(
             "(?:/forget-entity\\s+|(?:请)?忘记实体\\s*)([\\p{L}\\p{N}_ -]{1,64})[。]?");
 
+    private static final Pattern OPT_OUT = Pattern.compile(
+            "(?:不要|别|不必)(?:记住|记录|保存|存储)|(?:do not|don['’]t) +(?:remember|record|save|store)\\b",
+            Pattern.CASE_INSENSITIVE);
+
+    static boolean optsOut(String text) {
+        return OPT_OUT.matcher(text).find();
+    }
+
     static MemoryCommand parse(String question) {
         String text = question.strip();
         if (text.endsWith("吗") || text.endsWith("么")) return null;
