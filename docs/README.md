@@ -14,3 +14,5 @@
 ![管理员核对用户画像和关联实体](screenshots/user-entities.png)
 
 带日期的文档保留对应升级时的实现与迁移记录。新部署从根目录 README 开始，升级已有数据库时以当前分支的迁移目录和数据库历史表为准。[迁移脚本](../src/main/resources/db/agent) · [开发约定](../AGENTS.md)
+
+[完整项目手册](handbook/README.md)随代码提供数据库、菜单授权、沙箱、工作流和支付的操作图。此目录收录[独立手册仓库](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document)的 Markdown 页面和引用的图片。更新独立手册时同步对应文件即可。

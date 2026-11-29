@@ -2,6 +2,8 @@
 
 [简体中文](README.md) · **English**
 
+[Illustrated project handbook](docs/handbook/README.en.md) · [Backend developer guides (Chinese)](docs/README.md)
+
 IceeBoot serves the admin console with Java 21, Spring Boot 3.5.5 and MyBatis-Plus. MySQL stores accounts, permissions, approval versions and run history. Redis supports sign-in and caching. AgentScope Java assembles models, tools and sandboxes, while Quartz handles scheduled work.
 
 | Goal | Start here |

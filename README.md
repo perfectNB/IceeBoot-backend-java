@@ -2,6 +2,8 @@
 
 **简体中文** · [English](README.en.md)
 
+[完整图文使用手册](docs/handbook/README.md) · [后端开发文档目录](docs/README.md)
+
 IceeBoot 用 Java 21、Spring Boot 3.5.5 和 MyBatis-Plus 提供管理台 API。MySQL 保存用户、角色、权限、审批版本和运行记录；Redis 参与登录和缓存。AgentScope Java 负责装配模型、工具和沙箱，Quartz 驱动定时任务。
 
 | 目标 | 阅读顺序 |
