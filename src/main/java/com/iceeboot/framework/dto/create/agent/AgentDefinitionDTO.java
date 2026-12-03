@@ -44,6 +44,8 @@ public class AgentDefinitionDTO {
     @NotNull
     private Long modelConfigId;
 
+    private Long fallbackModelConfigId;
+
     @Schema(description = "最大执行轮次")
     @Min(1)
     @Max(100)

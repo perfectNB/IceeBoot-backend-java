@@ -104,9 +104,15 @@ public class AgentRunStorageServiceImpl implements IAgentRunStorageService {
         row.setCachedTokens(cached);
         row.setProvider(billing.provider());
         row.setCacheWriteTokens(billing.cacheWriteTokens());
-        var price = properties.getTokenPrices().get(billing.connectionId());
-        if (known && price != null && model.equals(price.getModel())) {
-            row.setEstimatedCostCny(price.estimate(in, out, cached, billing.cacheWriteTokens()));
+        if (known) {
+            var rates = billing.connectionId() == null ? null
+                    : calls.currentRates(billing.connectionId(), billing.provider(), model);
+            if (rates == null) rates = billing.publishedRates();
+            var amount = rates == null ? null : rates.estimate(in, out);
+            var legacy = properties.getTokenPrices().get(billing.connectionId());
+            if (amount == null && legacy != null && model.equals(legacy.getModel()))
+                amount = legacy.estimate(in, out, cached, billing.cacheWriteTokens());
+            row.setEstimatedCostCny(amount);
         }
         row.setUsageKnown(known);
         changed(calls.insert(row), ResponseMessage.Agent.MODEL_CALL_RECORD_FAILED);
@@ -124,7 +130,8 @@ public class AgentRunStorageServiceImpl implements IAgentRunStorageService {
             case ALL -> null;
         };
         var dailyStart = start == null ? today.minusDays(29).atStartOfDay() : start;
-        return new UsageOverviewVO(now, calls.summarize(start, now, false), calls.summarize(dailyStart, now, true));
+        return new UsageOverviewVO(now, calls.summarize(start, now, "model"),
+                calls.summarize(dailyStart, now, "day"), calls.summarize(start, now, "agent"));
     }
 
     @Override

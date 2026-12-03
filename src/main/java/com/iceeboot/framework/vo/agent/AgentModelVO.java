@@ -1,5 +1,7 @@
 package com.iceeboot.framework.vo.agent;
 
+import java.math.BigDecimal;
+
 import com.iceeboot.framework.enums.agent.*;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -41,4 +43,8 @@ public class AgentModelVO {
 
     @Schema(description = "生成参数")
     private AgentGenerationVO generation;
+
+    private BigDecimal inputPricePerMillion;
+
+    private BigDecimal outputPricePerMillion;
 }

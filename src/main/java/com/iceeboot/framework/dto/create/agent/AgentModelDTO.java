@@ -1,5 +1,7 @@
 package com.iceeboot.framework.dto.create.agent;
 
+import java.math.BigDecimal;
+
 import com.iceeboot.framework.enums.agent.*;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -52,4 +54,12 @@ public class AgentModelDTO {
     @Schema(description = "生成参数")
     @Valid
     private AgentGenerationDTO generation;
+
+    @DecimalMin("0")
+    @Digits(integer = 8, fraction = 6)
+    private BigDecimal inputPricePerMillion;
+
+    @DecimalMin("0")
+    @Digits(integer = 8, fraction = 6)
+    private BigDecimal outputPricePerMillion;
 }

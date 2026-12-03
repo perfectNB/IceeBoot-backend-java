@@ -17,6 +17,7 @@ public record AgentSpec(
         String avatar,
         @NotBlank @Size(max = 100000) String prompt,
         @NotNull Long modelConfigId,
+        Long fallbackModelConfigId,
         @Min(1) @Max(100) int maxRounds,
         boolean enabled,
         boolean sandboxEnabled,

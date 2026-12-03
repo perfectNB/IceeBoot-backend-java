@@ -55,6 +55,19 @@ public class HarnessRuntimeFactory {
         this.conversations = conversations;
     }
 
+    private Model observedModel(Model primary, PublishedAgent agent, RunRecorder recorder, boolean compaction) {
+        Generation generation = agent.agent().generation();
+        ModelConfig fallback = agent.fallbackModel();
+        if (fallback == null) return recorder.observe(primary, agent.model(), compaction, null);
+        return recorder.observe(primary, agent.model(), compaction, (messages, tools, options) -> {
+            Model backup = recorder.observe(models.create(fallback, generation), fallback, compaction, null);
+            // Keep the harness tool/schema constraints, but use the backup provider's own options.
+            GenerateOptions constraints = options == null ? null : GenerateOptions.builder()
+                    .toolChoice(options.getToolChoice()).responseFormat(options.getResponseFormat()).build();
+            return backup.stream(messages, tools, GenerateOptions.mergeOptions(constraints, models.options(fallback, generation)));
+        });
+    }
+
     public HarnessAgent create(
             PublishedAgent p,
             Caller caller,
@@ -224,7 +237,7 @@ public class HarnessRuntimeFactory {
                     ResponseMessage.Agent.EXECUTION_WORKSPACE_CREATE_FAILED,
                     e);
         }
-        Model model = models.create(p.model(),p.agent().generation());
+        Model primary = models.create(p.model(), p.agent().generation());
         var builder =
                 HarnessAgent.builder()
                         .name(p.agent().code())
@@ -232,12 +245,12 @@ public class HarnessRuntimeFactory {
                         .sessionLogStore(conversations.logStore(recorder))
                         .stateStore(conversations.stateStore(p.agent().id(), caller.userId(), session))
                         .sysPrompt(prompt)
-                        .model(recorder.observe(model))
+                        .model(observedModel(primary, p, recorder, false))
                         .generateOptions(models.options(p.model(), p.agent().generation()))
                         .modelExecutionConfig(
                                 ExecutionConfig.builder()
                                         .maxAttempts(1)
-                                        .timeout(Duration.ofSeconds(120))
+                                        .timeout(AgentModelFactory.REQUEST_TIMEOUT.multipliedBy(p.fallbackModel() == null ? 1 : 2))
                                         .build())
                         .toolkit(toolkit)
                         .permissionContext(permissions.build())
@@ -259,7 +272,7 @@ public class HarnessRuntimeFactory {
         builder.compaction(io.agentscope.harness.agent.memory.compaction.CompactionConfig.builder()
                 .triggerTokens(contextPolicy.getCompactTriggerTokens()).reserved(4096)
                 .keepTokens(contextPolicy.getKeepRecentTokens()).keepMessages(10)
-                .model(recorder.observeCompaction(model))
+                .model(observedModel(primary, p, recorder, true))
                 .flushBeforeCompact(false).build());
         if (p.agent().sandboxEnabled()) {
             // 文件引用跨沙箱生命周期保留，数据库存储仍按三元组隔离并加密。

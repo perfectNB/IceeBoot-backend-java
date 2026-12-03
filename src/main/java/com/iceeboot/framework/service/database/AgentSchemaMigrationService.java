@@ -31,7 +31,8 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
             List.of(
                     "V001__agent_baseline.sql",
                     "V002__agent_operations.sql",
-                    "V003__active_code_indexes.sql", "V006__agent_sessions.sql", "V009__agent_progress.sql", "V012__agent_files.sql", "V014__agent_schedules.sql", "V016__agent_memory.sql", "V020__agent_cached_tokens.sql", "V021__model_usage_overview.sql", "V023__payment_entitlements.sql", "V025__approval_workflow.sql", "V027__approval_engine.sql", "V029__approval_intake.sql", "V031__approval_audience.sql", "V033__approval_launch_roles.sql", "V035__approval_draft_name.sql");
+                    "V003__active_code_indexes.sql", "V006__agent_sessions.sql", "V009__agent_progress.sql", "V012__agent_files.sql", "V014__agent_schedules.sql", "V016__agent_memory.sql", "V020__agent_cached_tokens.sql", "V021__model_usage_overview.sql", "V023__payment_entitlements.sql", "V025__approval_workflow.sql", "V027__approval_engine.sql", "V029__approval_intake.sql", "V031__approval_audience.sql", "V033__approval_launch_roles.sql", "V035__approval_draft_name.sql",
+                    "V036__model_fallback_and_rates.sql");
 
     @Override
     public void run(ApplicationArguments args) {

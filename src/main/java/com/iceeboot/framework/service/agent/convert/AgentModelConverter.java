@@ -17,7 +17,7 @@ public final class AgentModelConverter {
                 m.model(),
                 m.contextWindow(),
                 m.enabled(),
-                m.generation());
+                m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion());
     }
 
     public static Capability withId(Capability c, Long id) {
@@ -43,6 +43,7 @@ public final class AgentModelConverter {
                 a.avatar(),
                 a.prompt(),
                 a.modelConfigId(),
+                a.fallbackModelConfigId(),
                 a.maxRounds(),
                 a.enabled(),
                 a.sandboxEnabled(),

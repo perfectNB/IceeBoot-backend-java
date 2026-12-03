@@ -60,7 +60,8 @@ public class AgentModelStorageServiceImpl implements IAgentModelStorageService {
                 m.getModel(),
                 m.getContextWindow(),
                 Boolean.TRUE.equals(m.getEnabled()),
-                codec.read(m.getGenerationJson(), Generation.class));
+                codec.read(m.getGenerationJson(), Generation.class),
+                m.getInputPricePerMillion(), m.getOutputPricePerMillion());
     }
 
     @Override
@@ -68,6 +69,8 @@ public class AgentModelStorageServiceImpl implements IAgentModelStorageService {
         AgentModelDO row = new AgentModelDO();
         row.setId(m.id());
         row.setName(m.name());
+        row.setInputPricePerMillion(m.inputPricePerMillion());
+        row.setOutputPricePerMillion(m.outputPricePerMillion());
         row.setProvider(m.provider().name());
         row.setProtocol(m.protocol().name());
         row.setBaseUrl(m.baseUrl());

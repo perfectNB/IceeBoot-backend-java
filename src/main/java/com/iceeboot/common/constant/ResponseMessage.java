@@ -285,6 +285,8 @@ public class ResponseMessage {
         public static final String MODEL_OPENAI_PROTOCOL_REQUIRED = "该供应商应使用 OpenAI 兼容协议";
         public static final String MODEL_RESPONSES_PROVIDER_UNSUPPORTED = "当前仅为 GPT 开放 Responses 协议";
         public static final String MODEL_API_KEY_REQUIRED = "请填写 API Key";
+        public static final String MODEL_FALLBACK_DUPLICATE = "兜底模型必须与主模型不同";
+        public static final String MODEL_PRICE_PAIR_REQUIRED = "请同时填写输入和输出单价";
         public static final String MODEL_DISABLED = "模型配置已禁用";
         public static final String MODEL_NOT_FOUND = "模型配置不存在";
         public static final String MODEL_CREATE_FAILED = "创建模型配置失败";

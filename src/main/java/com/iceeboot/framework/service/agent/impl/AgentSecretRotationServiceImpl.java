@@ -137,9 +137,10 @@ public class AgentSecretRotationServiceImpl implements IAgentSecretRotationServi
     private void rotateSnapshot(JsonNode root) {
         if (!(root instanceof ObjectNode))
             throw new IceeBootException(ResponseMessage.Agent.CONFIG_CORRUPTED);
-        JsonNode model = root.path("model");
-        if (model instanceof ObjectNode object && model.hasNonNull("apiKey"))
-            object.put("apiKey", secrets.reencrypt(model.path("apiKey").asText()));
+        for (String key : java.util.List.of("model", "fallbackModel")) {
+            if (root.path(key) instanceof ObjectNode model && model.hasNonNull("apiKey"))
+                model.put("apiKey", secrets.reencrypt(model.path("apiKey").asText()));
+        }
         rotateMap(root.path("agent").get("environment"));
         for (JsonNode capability : root.path("capabilities")) {
             rotateMap(capability.path("tool").get("headers"));

@@ -36,6 +36,8 @@ public class AgentDefinitionVO {
     @Schema(description = "模型连接 ID")
     private Long modelConfigId;
 
+    private Long fallbackModelConfigId;
+
     @Schema(description = "最大执行轮次")
     private int maxRounds;
 

@@ -324,6 +324,7 @@ class AgentFixture {
                 "",
                 "帮助用户完成任务",
                 model,
+                null,
                 6,
                 true,
                 sandbox,

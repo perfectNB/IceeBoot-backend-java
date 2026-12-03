@@ -63,6 +63,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
         row.setAvatar(a.avatar());
         row.setPrompt(a.prompt());
         row.setModelConfigId(a.modelConfigId());
+        row.setFallbackModelConfigId(a.fallbackModelConfigId());
         row.setMaxRounds(a.maxRounds());
         row.setSandboxEnabled(a.sandboxEnabled());
         row.setSandboxTemplateId(a.sandboxTemplateId());
@@ -99,6 +100,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
                         r.getAvatar(),
                         r.getPrompt(),
                         r.getModelConfigId(),
+                        r.getFallbackModelConfigId(),
                         r.getMaxRounds(),
                         Boolean.TRUE.equals(r.getEnabled()),
                         Boolean.TRUE.equals(r.getSandboxEnabled()),

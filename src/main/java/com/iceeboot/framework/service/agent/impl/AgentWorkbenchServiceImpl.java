@@ -156,6 +156,7 @@ public class AgentWorkbenchServiceImpl implements IAgentWorkbenchService {
         var changes=new ArrayList<AgentReleaseDiffVO.Change>();
         compare("agent",json.valueToTree(a.agent()),json.valueToTree(b.agent()),changes);
         compare("model",json.valueToTree(a.model()),json.valueToTree(b.model()),changes);
+        compare("fallbackModel",json.valueToTree(a.fallbackModel()),json.valueToTree(b.fallbackModel()),changes);
         compare("capabilities",json.valueToTree(a.capabilities()),json.valueToTree(b.capabilities()),changes);
         compare("children",json.valueToTree(a.children()),json.valueToTree(b.children()),changes);
         return new AgentReleaseDiffVO(a.version(),b.version(),changes);

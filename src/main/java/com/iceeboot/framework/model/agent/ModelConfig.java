@@ -2,6 +2,7 @@ package com.iceeboot.framework.model.agent;
 
 import com.iceeboot.framework.enums.agent.*;
 
+import java.math.BigDecimal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
@@ -16,4 +17,11 @@ public record ModelConfig(
         @NotBlank @Size(max = 200) String model,
         @Min(1024) Integer contextWindow,
         boolean enabled,
-        @Valid Generation generation) {}
+        @Valid Generation generation,
+        BigDecimal inputPricePerMillion,
+        BigDecimal outputPricePerMillion) {
+    public ModelConfig(Long id, String name, Provider provider, Protocol protocol, String baseUrl,
+                       String apiKey, String model, Integer contextWindow, boolean enabled, Generation generation) {
+        this(id, name, provider, protocol, baseUrl, apiKey, model, contextWindow, enabled, generation, null, null);
+    }
+}

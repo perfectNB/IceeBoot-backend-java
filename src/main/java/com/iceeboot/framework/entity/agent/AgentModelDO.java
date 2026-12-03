@@ -1,5 +1,7 @@
 package com.iceeboot.framework.entity.agent;
 
+import java.math.BigDecimal;
+
 import com.baomidou.mybatisplus.annotation.*;
 import com.iceeboot.common.core.domain.IceeBootDO;
 
@@ -57,4 +59,10 @@ public class AgentModelDO extends IceeBootDO {
             jdbcType = JdbcType.LONGVARCHAR,
             updateStrategy = FieldStrategy.ALWAYS)
     private String generationJson;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal inputPricePerMillion;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal outputPricePerMillion;
 }

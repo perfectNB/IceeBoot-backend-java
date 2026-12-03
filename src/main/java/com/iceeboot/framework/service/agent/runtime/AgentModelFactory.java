@@ -18,6 +18,8 @@ import java.util.Map;
 /** 复用 SDK 模型协议实现；不再逐供应商维护 HTTP、SSE 或工具调用循环。 */
 @Component
 public class AgentModelFactory {
+    static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120);
+
     private final AgentSecrets secrets;
 
     public AgentModelFactory(AgentSecrets secrets) {
@@ -78,7 +80,7 @@ public class AgentModelFactory {
                 .executionConfig(
                         ExecutionConfig.builder()
                                 .maxAttempts(1)
-                                .timeout(Duration.ofSeconds(120))
+                                .timeout(REQUEST_TIMEOUT)
                                 .build())
                 .build();
     }

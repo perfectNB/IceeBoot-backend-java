@@ -50,6 +50,9 @@ public class AgentDefinitionDO extends IceeBootDO {
     @TableField(value = "model_config_id", updateStrategy = FieldStrategy.ALWAYS)
     private Long modelConfigId;
 
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long fallbackModelConfigId;
+
     @Schema(description = "最大执行轮次")
     @TableField(value = "max_rounds", updateStrategy = FieldStrategy.ALWAYS)
     private Integer maxRounds;

@@ -15,6 +15,7 @@ import io.agentscope.core.middleware.*;
 import io.agentscope.core.model.*;
 
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.*;
 import java.util.concurrent.atomic.*;
@@ -291,9 +292,19 @@ public final class RunRecorder implements MiddlewareBase {
         }
     }
 
-    public Model observe(Model delegate) { return observe(delegate, false); }
-    public Model observeCompaction(Model delegate) { return observe(delegate, true); }
-    private Model observe(Model delegate, boolean compaction) {
+    public Model observe(Model delegate) { return observe(delegate, snapshot.model(), false, null); }
+
+    @FunctionalInterface
+    interface BackupRequest {
+        Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options);
+    }
+
+    /** Only transport failures before the first response can be safely replayed. */
+    private static final class BeforeResponseFailure extends RuntimeException {
+        BeforeResponseFailure(Throwable cause) { super(cause); }
+    }
+
+    Model observe(Model delegate, ModelConfig connection, boolean compaction, BackupRequest backup) {
         return new Model() {
             @Override
             public String getModelName() {
@@ -347,21 +358,31 @@ public final class RunRecorder implements MiddlewareBase {
                                                     id,
                                                     rootId,
                                                     snapshot.agent().code(),
-                                                    delegate.getModelName(),
+                                                    connection.model(),
                                                     store.json(messages),
                                                     content.toString(),
                                                     u == null ? 0 : u.getInputTokens(),
                                                     u == null ? 0 : u.getOutputTokens(),
-                                                    cached, BillingSource.of(snapshot.model(), ModelTokenUsage.confirmedWriteTokens(u)), u != null);
+                                                    cached, BillingSource.of(connection, ModelTokenUsage.confirmedWriteTokens(u)), u != null);
                                             measured(AgentProgressType.MODEL_FINISHED,compaction ? "上下文整理模型调用" : "模型调用",callId,modelStatus.get(),
                                                     (System.nanoTime()-modelStarted)/1_000_000,
                                                     u == null ? 0L : (long)u.getInputTokens(),
                                                     u == null ? 0L : (long)u.getOutputTokens(),cached,u != null);
                                         }
                                     };
-                            return delegate.stream(withMemory(messages, compaction), tools, options)
+                            var input = withMemory(messages, compaction);
+                            AtomicBoolean receivedResponse = new AtomicBoolean();
+                            Flux<ChatResponse> responses = Flux.defer(() -> delegate.stream(input, tools, options));
+                            if (backup != null) {
+                                responses = responses.timeout(Mono.delay(AgentModelFactory.REQUEST_TIMEOUT), response -> Mono.never());
+                            }
+                            return responses
+                                    .onErrorMap(error -> backup != null && !receivedResponse.get()
+                                            && !reactor.core.Exceptions.isCancel(error)
+                                            && !(error instanceof java.util.concurrent.CancellationException), BeforeResponseFailure::new)
                                     .doOnNext(
                                             r -> {
+                                                receivedResponse.set(true);
                                                 if (!compaction && r.getContent() != null && !r.getContent().isEmpty() && firstToken.compareAndSet(false,true))
                                                     measured(AgentProgressType.MODEL_FIRST_TOKEN,"模型首个内容",callId,"SUCCEEDED",
                                                             (System.nanoTime()-modelStarted)/1_000_000,null,null,null,null);
@@ -378,11 +399,13 @@ public final class RunRecorder implements MiddlewareBase {
                                                         com.iceeboot.framework.service.agent.support
                                                                 .AgentDiagnostics.failure(
                                                                 id, "MODEL", traceId, e);
-                                                store.diagnose(id, code, traceId);
+                                                if (!(e instanceof BeforeResponseFailure)) store.diagnose(id, code, traceId);
                                                 save.run();
                                             })
                                     .doOnCancel(() -> { modelStatus.set("CANCELLED"); save.run(); })
-                                    .doFinally(signal -> { if (compaction) endStage("CONTEXT_COMPACTION", modelStatus.get()); });
+                                    .doFinally(signal -> { if (compaction) endStage("CONTEXT_COMPACTION", modelStatus.get()); })
+                                    .onErrorResume(BeforeResponseFailure.class,
+                                            failure -> backup.stream(messages, tools, options));
                         });
             }
         };

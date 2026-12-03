@@ -41,6 +41,8 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     @Override
     public ModelConfig saveModel(ModelConfig m) {
         endpoint(m.baseUrl());
+        require((m.inputPricePerMillion() == null) == (m.outputPricePerMillion() == null),
+                ResponseMessage.Agent.MODEL_PRICE_PAIR_REQUIRED);
         if (m.provider() == Provider.CLAUDE && m.protocol() != Protocol.ANTHROPIC
                 || m.provider() == Provider.GEMINI && m.protocol() != Protocol.GEMINI)
             throw new IceeBootException(ResponseMessage.Agent.MODEL_PROVIDER_PROTOCOL_MISMATCH);
@@ -64,7 +66,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                         m.model(),
                         m.contextWindow(),
                         m.enabled(),
-                        m.generation());
+                        m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion());
         if (saved.apiKey() == null || saved.apiKey().isEmpty())
             throw new IceeBootException(ResponseMessage.Agent.MODEL_API_KEY_REQUIRED);
         return mask(AgentModelConverter.withId(saved, store.saveModel(saved)));
@@ -270,6 +272,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         if (old != null && !old.code().equals(a.code()))
             throw new IceeBootException(ResponseMessage.Agent.AGENT_CODE_IMMUTABLE);
         generation(a.generation());
+        if (a.fallbackModelConfigId() != null) fallback(a, store.model(a.modelConfigId()));
         if (a.environment() != null)
             for (String key : a.environment().keySet())
                 require(
@@ -293,7 +296,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         PublishedAgent preview = preview(id);
         String releaseId = UUID.randomUUID().toString();
         PublishedAgent published = new PublishedAgent(releaseId,store.nextVersion(id),preview.agent(),
-                preview.model(),preview.capabilities(),preview.children(), memory.releaseRules(id));
+                preview.model(),preview.capabilities(),preview.children(), memory.releaseRules(id), preview.fallbackModel());
         store.publish(published,user);
         return store.releases(id).stream().filter(r -> r.id().equals(releaseId)).findFirst().orElseThrow();
     }
@@ -306,7 +309,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         require(Objects.equals(previous.agent().id(),id),ResponseMessage.Agent.RELEASE_AGENT_MISMATCH);
         String nextId = UUID.randomUUID().toString();
         store.publish(new PublishedAgent(nextId,store.nextVersion(id),previous.agent(),previous.model(),
-                previous.capabilities(),previous.children(),previous.memoryRules()),user);
+                previous.capabilities(),previous.children(),previous.memoryRules(), previous.fallbackModel()),user);
         return store.releases(id).stream().filter(r -> r.id().equals(nextId)).findFirst().orElseThrow();
     }
 
@@ -345,7 +348,17 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
             validateTree(p, new HashSet<>(Set.of(a.code())), 1);
             children.add(p);
         }
-        return new PublishedAgent("",0,a,model,List.copyOf(capabilities.values()),List.copyOf(children));
+        return new PublishedAgent("",0,a,model,List.copyOf(capabilities.values()),List.copyOf(children), List.of(), fallback(a, model));
+    }
+
+    private ModelConfig fallback(AgentSpec spec, ModelConfig primary) {
+        if (spec.fallbackModelConfigId() == null) return null;
+        var fallback = store.model(spec.fallbackModelConfigId());
+        require(!Objects.equals(primary.id(), fallback.id())
+                        && !(primary.provider() == fallback.provider() && primary.model().trim().equalsIgnoreCase(fallback.model().trim())),
+                ResponseMessage.Agent.MODEL_FALLBACK_DUPLICATE);
+        require(fallback.enabled(), ResponseMessage.Agent.MODEL_DISABLED);
+        return fallback;
     }
 
     private void validateTree(PublishedAgent p, Set<String> path, int depth) {
@@ -457,7 +470,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 m.model(),
                 m.contextWindow(),
                 m.enabled(),
-                m.generation());
+                m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion());
     }
 
     private Capability mask(Capability c) {
@@ -503,6 +516,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 a.avatar(),
                 a.prompt(),
                 a.modelConfigId(),
+                a.fallbackModelConfigId(),
                 a.maxRounds(),
                 a.enabled(),
                 a.sandboxEnabled(),

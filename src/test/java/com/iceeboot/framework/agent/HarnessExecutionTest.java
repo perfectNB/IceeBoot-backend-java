@@ -152,6 +152,63 @@ class HarnessExecutionTest {
     }
 
     @Test
+    void fallbackIsDistinctAndOnlyItsReportedUsageIsPriced() {
+        var primary = f.model();
+        var backup = f.configs.saveModel(new ModelConfig(null, "备用连接", Provider.GPT, Protocol.OPENAI_CHAT,
+                "https://example.invalid/v1", "test-key", "backup-model", 16384, true, null,
+                java.math.BigDecimal.valueOf(2), java.math.BigDecimal.valueOf(8)));
+        var agent = f.save("failover", primary.id(), List.of(), List.of(), List.of(), List.of(), false, null);
+        var draft = f.json.valueToTree(agent.draft());
+        var fields = (com.fasterxml.jackson.databind.node.ObjectNode) draft;
+        fields.put("fallbackModelConfigId", primary.id());
+        assertThatThrownBy(() -> f.configs.saveAgent(f.json.convertValue(fields, AgentSpec.class)))
+                .hasMessageContaining("兜底模型");
+        fields.put("fallbackModelConfigId", backup.id());
+        f.publish(f.configs.saveAgent(f.json.convertValue(fields, AgentSpec.class)));
+        var attempts = new AtomicInteger();
+        when(models.create(any(), any())).thenAnswer(call -> {
+            ModelConfig selected = call.getArgument(0);
+            return model((messages, tools) -> {
+                attempts.incrementAndGet();
+                if (selected.id().equals(primary.id())) throw new IllegalStateException("primary unavailable");
+                return text("备用回答", 1000, 500);
+            });
+        });
+        var answer = service.invoke("failover", new InvokeRequest("测试", null), new Caller("1", "token"));
+        assertThat(answer.output()).isEqualTo("备用回答");
+        assertThat(attempts).hasValue(2);
+        var usage = f.store.usageOverview(UsagePeriod.ALL);
+        assertThat(usage.models()).filteredOn(row -> row.getLabel().equals("backup-model")).singleElement()
+                .satisfies(row -> assertThat(row.getCostCny()).isEqualByComparingTo("0.006"));
+        assertThat(usage.agents()).singleElement().satisfies(row -> {
+            assertThat(row.getLabel()).isEqualTo("failover");
+            assertThat(row.getCalls()).isEqualTo(2);
+            assertThat(row.getPricedCalls()).isEqualTo(1);
+        });
+        f.jdbc.update("UPDATE t_agent_model SET output_price_per_million=100 WHERE id=?", backup.id());
+        assertThat(f.store.usageOverview(UsagePeriod.ALL).agents().getFirst().getCostCny())
+                .isEqualByComparingTo("0.006");
+        // Once a partial answer is delivered, a second provider must not replay the request.
+        var backupCalls = new AtomicInteger();
+        Model partial = mock(Model.class);
+        when(partial.getModelName()).thenReturn(primary.model());
+        when(partial.getContextWindowSize()).thenReturn(16384);
+        when(partial.stream(any(), any(), any())).thenReturn(Flux.concat(
+                Flux.just(text("部分内容", 10, 1)), Flux.error(new IllegalStateException("disconnected"))));
+        when(models.create(any(), any())).thenAnswer(call -> {
+            ModelConfig config = call.getArgument(0);
+            if (config.id().equals(primary.id())) return partial;
+            backupCalls.incrementAndGet();
+            return model((messages, tools) -> text("意外重放", 10, 1));
+        });
+        assertThatThrownBy(() -> service.invoke("failover", new InvokeRequest("部分输出", null), new Caller("1", "token")))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(backupCalls).hasValue(0);
+        fields.putNull("fallbackModelConfigId");
+        assertThat(f.configs.saveAgent(f.json.convertValue(fields, AgentSpec.class)).draft().fallbackModelConfigId()).isNull();
+    }
+
+    @Test
     void unknownToolsCannotExecute() {
         var m = f.model();
         f.publish(

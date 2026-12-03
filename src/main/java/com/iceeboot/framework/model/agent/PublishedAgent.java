@@ -15,10 +15,10 @@ public record PublishedAgent(
         AgentSpec agent,
         ModelConfig model,
         List<Capability> capabilities,
-        List<PublishedAgent> children, List<Rule> memoryRules) {
+        List<PublishedAgent> children, List<Rule> memoryRules, ModelConfig fallbackModel) {
     public PublishedAgent(String releaseId, int version, AgentSpec agent, ModelConfig model,
                           List<Capability> capabilities, List<PublishedAgent> children) {
-        this(releaseId, version, agent, model, capabilities, children, List.of());
+        this(releaseId, version, agent, model, capabilities, children, List.of(), null);
     }
     public PublishedAgent {
         memoryRules = memoryRules == null ? List.of() : List.copyOf(memoryRules);
