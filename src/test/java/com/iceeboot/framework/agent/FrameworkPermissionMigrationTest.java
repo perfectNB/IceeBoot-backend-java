@@ -68,10 +68,10 @@ class FrameworkPermissionMigrationTest {
         List<Map<String, Object>> before = rbacSnapshot(jdbc);
         migrations.migratePermissions();
         assertSameSnapshot(before, rbacSnapshot(jdbc));
-        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_agent_schema_history")).isEqualTo(44);
+        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_agent_schema_history")).isEqualTo(48);
 
         List<Endpoint> expected = catalog();
-        assertThat(expected).hasSize(292);
+        assertThat(expected).hasSize(293);
         assertThat(expected.stream().map(Endpoint::key)).doesNotHaveDuplicates();
         assertThat(expected.stream().map(Endpoint::code)).doesNotHaveDuplicates();
         assertThat(dynamicControllerEndpoints()).containsExactlyInAnyOrderElementsOf(
@@ -118,6 +118,8 @@ class FrameworkPermissionMigrationTest {
                         new ClassPathResource("db/agent/V034__personal_approval_menus.sql"));
                 ScriptUtils.executeSqlScript(connection,
                         new ClassPathResource("db/agent/V044__agent_interaction_permissions.sql"));
+                ScriptUtils.executeSqlScript(connection,
+                        new ClassPathResource("db/agent/V048__agent_mcp_discovery_permission.sql"));
             }
         }
         assertSameSnapshot(before, rbacSnapshot(jdbc));

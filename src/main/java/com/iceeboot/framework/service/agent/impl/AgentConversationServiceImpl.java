@@ -104,6 +104,9 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
         if (mapper.acquire(session.getAgentId(),session.getUserId(),session.getSessionId(),run,now,
                 now + LEASE_MILLIS,input.substring(0,Math.min(120,input.length())))!=1)
             throw new IceeBootException(409,ResponseMessage.Agent.EXECUTION_SESSION_BUSY);
+        if (mapper.waiting(session.getAgentId(), session.getUserId(), session.getSessionId()) > 0) {
+            throw new IceeBootException(409, ResponseMessage.Agent.EXECUTION_SESSION_BUSY);
+        }
         mapper.interruptPending(session.getAgentId(),session.getUserId(),session.getSessionId());
         for (String role : List.of("user","assistant")) {
             AgentMessageDO message=new AgentMessageDO();
@@ -117,6 +120,18 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
             mapper.insertMessage(message);
         }
     }
+    /** 只有待办原任务可恢复，原提问、账本和附件关联保持不变。 */
+    @Override
+    @Transactional
+    public void resume(AgentSessionDO session, String run) {
+        long now = System.currentTimeMillis();
+        if (mapper.acquire(session.getAgentId(), session.getUserId(), session.getSessionId(),
+                run, now, now + LEASE_MILLIS, session.getTitle()) != 1
+                || mapper.resume(session.getAgentId(), session.getUserId(), session.getSessionId(), run) != 1) {
+            throw new IceeBootException(409, ResponseMessage.Agent.EXECUTION_SESSION_BUSY);
+        }
+    }
+
     @Override
     public Turn prepareMemory(PublishedAgent release, String user) {
         return memory.prepare(release, user);

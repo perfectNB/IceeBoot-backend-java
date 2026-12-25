@@ -19,6 +19,10 @@ public interface IAgentConfigurationService {
 
     Capability saveCapability(Capability capability);
 
+    /** 测试未保存的 MCP 连接，凭据始终留在服务端。 */
+    List<com.iceeboot.framework.vo.agent.AgentMcpToolVO> discoverMcp(
+            Long id, String url, java.util.Map<String, String> headers);
+
     List<AgentView> agents();
 
     AgentView agent(long id);

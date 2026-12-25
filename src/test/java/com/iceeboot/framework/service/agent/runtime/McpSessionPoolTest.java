@@ -151,6 +151,27 @@ class McpSessionPoolTest {
         }
     }
 
+    /** 签名工具即使还在目录缓存期，也须拒绝参数变化后继续发送原请求。 */
+    @Test
+    void verifiesPinnedSchemaImmediatelyBeforeDispatch() {
+        var signature = McpToolDirectory.describe(tool("search", "查询")).signature();
+        var config = new McpConfig(server.mcp().url(), server.mcp().headers(), List.of("search"), Map.of("search", signature));
+        var signed = new Capability(1L, CapabilityKind.MCP, "docs", "docs", "", true, null, null, config, null);
+        when(clock.instant()).thenReturn(Instant.EPOCH);
+        try (var pool = new McpSessionPool(this::connect, clock)) {
+            var binding = register(pool, "v1", "session", caller, signed);
+            var client = connections.getFirst();
+            binding.callTool("search", Map.of()).block();
+            var changed = McpSchema.Tool.builder().name("search").description("查询")
+                    .inputSchema(new McpSchema.JsonSchema("object", Map.of("id", Map.of("type", "number")),
+                            List.of("id"), false, null, null)).build();
+            when(client.listTools()).thenReturn(Mono.just(List.of(changed)));
+            assertThatThrownBy(() -> binding.callTool("search", Map.of()).block()).isInstanceOf(IceeBootException.class);
+            verify(client, times(1)).callTool(anyString(), anyMap(), any());
+            verify(client).close();
+        }
+    }
+
     /** 长时间空闲后目录变更不能把旧参数送给新签名。 */
     @Test
     void rejectsChangedSchemaBeforeSending() {

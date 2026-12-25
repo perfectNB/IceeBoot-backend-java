@@ -77,6 +77,10 @@ public class AgentDefinitionDO extends IceeBootDO {
     @TableField("confirm_tools_json")
     private String confirmToolsJson;
 
+    @Schema(description = "父子智能体共享的执行限制")
+    @TableField(value = "run_limits_json", updateStrategy = FieldStrategy.ALWAYS)
+    private String runLimitsJson;
+
     @Schema(description = "输出格式")
     @TableField(value = "output_format", updateStrategy = FieldStrategy.ALWAYS)
     private String outputFormat;

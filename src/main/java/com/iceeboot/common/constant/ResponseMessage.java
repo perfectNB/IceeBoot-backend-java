@@ -263,7 +263,13 @@ public class ResponseMessage {
         public static final String FILE_INVALID = "文件无效，单个文件及本轮附件总量不能超过 20MiB";
         public static final String FILE_NOT_FOUND = "文件不存在或不属于当前会话";
         public static final String FILE_STORAGE_FAILED = "文件保存失败";
-        public static final String FILE_REQUIRES_SANDBOX = "当前会话版本未开启沙箱，无法使用附件";
+        public static final String FILE_REQUIRES_SANDBOX = "当前会话未开启沙箱，仅可直接读取 UTF-8 短文本、文本型 PDF、DOCX 和视觉模型支持的图片";
+        public static final String FILE_DOCUMENT_INVALID = "请上传有可提取正文的普通 PDF 或 DOCX，不支持加密文档、宏或纯扫描件";
+        public static final String FILE_DOCUMENT_TOO_LARGE = "直读文档限 2 MiB，正文限 64 KiB，PDF 最多 30 页，DOCX 解压限 8 MiB 和 256 项";
+        public static final String FILE_VISION_REQUIRED = "当前模型未开启视觉能力，无法直接查看图片";
+        public static final String FILE_TEXT_INVALID = "直接阅读的文本需要 UTF-8 编码，单份最多 64 KiB";
+        public static final String FILE_IMAGE_INVALID = "请选择有效的 PNG 或 JPEG 图片，单张最多 5 MiB、1600 万像素";
+        public static final String SANDBOX_IMAGE_INVALID = "无法读取图片，请检查工作区相对路径、权限、格式和大小";
         public static final String FILE_IN_USE = "文件已用于对话，无法删除";
         public static final String RECOVERY_NOT_ALLOWED = "本轮仍在运行或已成功，无法创建重试会话";
         private Agent() {
@@ -335,6 +341,10 @@ public class ResponseMessage {
         public static final String MCP_CONFIG_REQUIRED = "请配置 MCP";
         public static final String MCP_ALLOWED_TOOLS_REQUIRED = "请明确填写允许调用的 MCP 工具名";
         public static final String MCP_CONNECT_FAILED = "MCP 连接失败";
+        public static final String MCP_HEADER_REENTER = "MCP 服务地址已变更或原请求头不存在，请重新填写凭据";
+        public static final String MCP_SIGNATURE_REQUIRED = "请重新测试 MCP 连接并勾选工具，签名必须覆盖全部已选工具";
+        public static final String MCP_SIGNATURE_CHANGED = "MCP 工具参数已变更，请重新确认后发布：%s";
+        public static final String MCP_DIRECTORY_INVALID = "MCP 工具目录格式无效或超出大小限制";
         public static final String MCP_TOOL_NOT_FOUND = "MCP 配置包含不存在的工具：%s";
         public static final String SANDBOX_WORKSPACE_UPLOAD_FAILED = "沙箱工作区文件上传失败";
         public static final String SANDBOX_TEMPLATE_REQUIRED = "请填写阿里云 E2B 模板 ID 或名称";
@@ -365,6 +375,15 @@ public class ResponseMessage {
         public static final String EXECUTION_FAILED = "执行失败，请检查模型、工具和沙箱配置";
         public static final String EXECUTION_CANCELLED = "执行已取消";
         public static final String EXECUTION_MAX_ROUNDS_EXCEEDED = "智能体达到最大执行轮次";
+        public static final String REPEAT_THRESHOLDS_INVALID = "重复停止次数应大于提醒次数";
+        public static final String LIMIT_PRICE_REQUIRED = "开启费用预算时，请先为父子智能体的主模型和备用模型配置输入与输出单价";
+        public static final String LIMIT_TOKENS = "本次父子智能体调用已达到 Token 预算";
+        public static final String LIMIT_COST = "本次父子智能体调用已达到费用预算";
+        public static final String LIMIT_DAILY_COST = "该用户今日调用此智能体已达到费用预算";
+        public static final String LIMIT_USAGE_UNKNOWN = "模型未返回完整的计费用量，无法继续核对执行预算";
+        public static final String LIMIT_TOOLS = "本次调用已达到工具总次数或单工具次数上限";
+        public static final String LIMIT_REPEAT = "工具重复执行且未取得进展，已停止本次任务";
+        public static final String LIMIT_SANDBOX = "本次任务已达到沙箱工具执行时间上限";
         public static final String EXECUTION_MODEL_BUDGET_EXCEEDED = "本次父子智能体调用已超过模型请求总预算";
         public static final String EXECUTION_WORKSPACE_CREATE_FAILED = "无法创建运行工作区";
         public static final String SKILL_IMPORT_LIMIT = "压缩包最大20MiB，解压后最大50MiB，最多2000个文件、50个技能；请拆分后导入";

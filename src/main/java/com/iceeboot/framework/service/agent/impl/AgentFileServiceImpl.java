@@ -7,6 +7,7 @@ import com.iceeboot.framework.mapper.agent.AgentFileMapper;
 import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.*;
 import com.iceeboot.framework.vo.agent.AgentFileVO;
+import com.iceeboot.framework.service.agent.runtime.AttachmentInput;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,10 +58,26 @@ public class AgentFileServiceImpl implements IAgentFileService {
         if(bytes.size()!=row.getSizeBytes()) throw new IceeBootException(ResponseMessage.Agent.FILE_STORAGE_FAILED);
         return new AgentFileContent(row.getId(),row.getName(),bytes.toByteArray());
     }
+    /** 业务端上传按已发布的编码和真实登录身份确定会话，首次上传自动建会话。 */
+    @Override
+    @Transactional
+    public AgentFileVO uploadForCode(String code, Caller caller, String session, String name, byte[] bytes) {
+        var view = store.agentByCode(code);
+        var release = store.release(view.activeReleaseId());
+        if (!release.agent().enabled()) throw new IceeBootException(ResponseMessage.Agent.AGENT_RELEASE_DISABLED);
+        long agent = release.agent().id();
+        conversations.open(agent, caller.userId(), session, release, null);
+        return upload(agent, caller.userId(), session, name, bytes);
+    }
+
+    /** 上传校验沿用会话绑定的发布版本，不受后续草稿变更影响。 */
     @Override @Transactional
     public AgentFileVO upload(long agent,String user,String session,String name,byte[] content) {
         AgentSessionDO conversation=conversations.require(agent,user,session);
-        if(!store.release(conversation.getReleaseId()).agent().sandboxEnabled()) throw new IceeBootException(ResponseMessage.Agent.FILE_REQUIRES_SANDBOX);
+        validate(name, content);
+        var release = store.release(conversation.getReleaseId());
+        if (!release.agent().enabled()) throw new IceeBootException(ResponseMessage.Agent.AGENT_RELEASE_DISABLED);
+        AttachmentInput.validateUpload(release, name, content);
         return save(agent,user,session,name,content,AgentFileKind.ATTACHMENT);
     }
     @Override
@@ -80,16 +97,27 @@ public class AgentFileServiceImpl implements IAgentFileService {
         if(row.getKind()!=AgentFileKind.ATTACHMENT || mapper.references(id)>0) throw new IceeBootException(ResponseMessage.Agent.FILE_IN_USE);
         mapper.deleteChunks(id);mapper.delete(id);
     }
+    /** 按固定顺序加锁，仍按用户给出的顺序编号。原任务挂起后只可重新绑定同一组附件。 */
     @Override @Transactional
     public List<AgentFileContent> bind(long agent,String user,String session,String run,List<String> ids) {
         conversations.require(agent,user,session);
         if(ids==null || ids.isEmpty()) return List.of();
-        if(ids.size()>5 || new HashSet<>(ids).size()!=ids.size()) throw new IceeBootException(ResponseMessage.Agent.FILE_INVALID);
+        if (ids.size() > 5 || new HashSet<>(ids).size() != ids.size()
+                || ids.stream().anyMatch(id -> id == null || id.isBlank())) {
+            throw new IceeBootException(ResponseMessage.Agent.FILE_INVALID);
+        }
         List<AgentFileDO> rows=ids.stream().sorted().map(id -> required(agent,user,session,id,true)).toList();
         if(rows.stream().mapToLong(AgentFileDO::getSizeBytes).sum()>MAX_BYTES) throw new IceeBootException(ResponseMessage.Agent.FILE_INVALID);
-        var result=new ArrayList<AgentFileContent>();
-        for(var row:rows) { mapper.bind(run,row.getId());result.add(content(row)); }
-        return List.copyOf(result);
+        var previous = mapper.inputs(agent, user, session, run);
+        if (!previous.isEmpty() && !previous.stream().map(AgentFileDO::getId).toList().equals(ids.stream().sorted().toList())) {
+            throw new IceeBootException(ResponseMessage.Agent.FILE_INVALID);
+        }
+        Map<String, AgentFileContent> ordered = new HashMap<>();
+        for (var row : rows) {
+            if (previous.isEmpty()) mapper.bind(run, row.getId());
+            ordered.put(row.getId(), content(row));
+        }
+        return ids.stream().map(ordered::get).toList();
     }
     @Override @Transactional
     public AgentFileVO artifact(long agent,String user,String session,String run,String name,byte[] content) {

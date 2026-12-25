@@ -140,8 +140,9 @@ public class AgentPersistenceServiceImpl implements IAgentPersistenceService {
         run.finishRun(id, status, output, error);
     }
 
+    /** 透传入账时选取的实际费率计算结果。 */
     @Override
-    public void modelCall(
+    public java.math.BigDecimal modelCall(
             String id,
             String run,
             String root,
@@ -154,7 +155,13 @@ public class AgentPersistenceServiceImpl implements IAgentPersistenceService {
             Long cached,
             BillingSource billing,
             boolean known) {
-        this.run.modelCall(id, run, root, agent, model, input, output, in, out, cached, billing, known);
+        return this.run.modelCall(id, run, root, agent, model, input, output, in, out, cached, billing, known);
+    }
+
+    /** 只在配置了每日费用预算的运行前读取。 */
+    @Override
+    public java.math.BigDecimal dailyCost(long agentId, String userId) {
+        return run.dailyCost(agentId, userId);
     }
 
     @Override

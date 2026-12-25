@@ -4,6 +4,7 @@ import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.model.agent.AgentProgress;
 import com.iceeboot.framework.model.agent.InvokeRequest;
+import com.iceeboot.framework.service.agent.runtime.RunContinuation;
 import com.iceeboot.framework.service.agent.security.AgentSecrets;
 import com.iceeboot.framework.service.agent.support.AgentJsonCodec;
 import com.iceeboot.framework.vo.agent.AgentJobVO;
@@ -33,10 +34,20 @@ public class AgentJobStorage {
             FROM t_agent_job j
             """;
 
-    /** 加密等待载荷只在进入运行态前保留。
+    /** 排队及人工等待期间保留密文，实际执行时清空。
      * @author CodeIcee
      */
-    public record Pending(InvokeRequest input, String loginFingerprint) {}
+    public record Pending(InvokeRequest input, String loginFingerprint, RunContinuation continuation) {
+        /** 兼容升级前已排队的请求。 */
+        public Pending {
+            if (continuation == null) continuation = new RunContinuation();
+        }
+
+        /** 新任务使用空检查点。 */
+        public Pending(InvokeRequest input, String loginFingerprint) {
+            this(input, loginFingerprint, new RunContinuation());
+        }
+    }
 
     /** 每次认领使用独立编号，防止过期工作线程提交。
      * @author CodeIcee
@@ -110,7 +121,7 @@ public class AgentJobStorage {
                 AND (j.claim_until IS NULL OR j.claim_until<CURRENT_TIMESTAMP(3))
                 AND NOT EXISTS (SELECT 1 FROM t_agent_job p WHERE p.user_id=j.user_id
                   AND p.agent_code=j.agent_code AND p.session_id=j.session_id
-                  AND (p.status='RUNNING' OR (p.status='QUEUED' AND
+                  AND (p.status IN ('RUNNING','WAITING_HUMAN') OR (p.status='QUEUED' AND
                     p.queue_ticket<j.queue_ticket)))
                 ORDER BY j.queue_ticket LIMIT ?
                 """, (row, index) -> new Claim(row.getString(1), row.getString(2), row.getString(3),
@@ -135,28 +146,45 @@ public class AgentJobStorage {
     }
 
     /** 运行栅栏之后禁止自动重放，工具可能已经产生外部副作用。 */
+    @Transactional
     public boolean start(Claim job, int timeoutSeconds) {
-        return database.update("""
+        boolean started = database.update("""
                 UPDATE t_agent_job SET status='RUNNING',updated_at=CURRENT_TIMESTAMP,request_cipher=NULL
                 WHERE run_id=? AND status='QUEUED' AND claim_id=? AND claim_until>=CURRENT_TIMESTAMP(3)
                   AND queued_at>=TIMESTAMPADD(SECOND,-?,CURRENT_TIMESTAMP(3))
                 """, job.id(), job.owner(), timeoutSeconds) == 1;
+        if (started) {
+            database.update("""
+                    UPDATE t_agent_run SET status='RUNNING',heartbeat_at=CURRENT_TIMESTAMP
+                    WHERE root_run_id=? AND status='WAITING_HUMAN'
+                    """, job.id());
+        }
+        return started;
     }
 
     /** 仅在执行入口拒绝并发、完全没有执行过模型或工具时允许交回。 */
+    @Transactional
     public boolean defer(Claim job, Pending pending) {
-        return database.update("""
+        boolean deferred = database.update("""
                 UPDATE t_agent_job SET status='QUEUED',request_cipher=?,claim_until=NULL,claim_id=NULL
-                WHERE run_id=? AND status='RUNNING' AND last_sequence=0 AND cancel_requested=0 AND claim_id=?
-                """, secrets.encrypt(codec.json(pending)), job.id(), job.owner()) == 1;
+                WHERE run_id=? AND status='RUNNING' AND last_sequence=? AND cancel_requested=0 AND claim_id=?
+                """, secrets.encrypt(codec.json(pending)), job.id(), pending.continuation().sequence, job.owner()) == 1;
+        if (deferred && pending.continuation().resuming()) {
+            database.update("""
+                    UPDATE t_agent_run SET status='WAITING_HUMAN' WHERE root_run_id=? AND status='RUNNING'
+                    """, job.id());
+        }
+        return deferred;
     }
 
     /** 对已领取但尚未启动的异常任务进行有条件的终止。 */
+    @Transactional
     public void reject(Claim job, String message) {
-        database.update("""
+        int changed = database.update("""
                 UPDATE t_agent_job SET status='FAILED',last_sequence=last_sequence+1,request_cipher=NULL,result_cipher=?,updated_at=CURRENT_TIMESTAMP
                 WHERE run_id=? AND claim_id=? AND status='QUEUED'
                 """, secrets.encrypt(message), job.id(), job.owner());
+        if (changed == 1) endWait(job.id(), "FAILED");
     }
 
     /** 分块加密，事件和游标必须一起提交。 */
@@ -174,6 +202,79 @@ public class AgentJobStorage {
         }
         database.update("INSERT INTO t_agent_job_chunk(run_id,last_sequence,payload) VALUES(?,?,?)",
                 id, sequence, payload);
+        if (!"RUNNING".equals(status) && !"SUCCEEDED".equals(status)) endWait(id, status);
+    }
+
+    /** SDK 已落盘待执行工具。待办、检查点、执行状态和最后事件在一个事务中对外可见。 */
+    @Transactional
+    public void pause(Claim job, Pending pending, List<AgentProgress> events) {
+        RunContinuation checkpoint = pending.continuation();
+        checkpoint.sequence = events.getLast().sequence();
+        int changed = database.update("""
+                UPDATE t_agent_job SET status='WAITING_HUMAN',request_cipher=?,last_sequence=?,
+                    claim_id=NULL,claim_until=NULL,updated_at=CURRENT_TIMESTAMP
+                WHERE run_id=? AND claim_id=? AND status='RUNNING' AND cancel_requested=0 AND last_sequence<?
+                """, secrets.encrypt(codec.json(pending)), checkpoint.sequence, job.id(), job.owner(), checkpoint.sequence);
+        if (changed != 1) throw new IceeBootException(409, ResponseMessage.Agent.EXECUTION_CANCELLED);
+        for (var wait : checkpoint.pending) {
+            var item = wait.item();
+            database.update("""
+                    INSERT INTO t_agent_interaction(id,run_id,actor_run_id,agent_code,kind,tool_name,
+                            question,options_json,preview,status,expires_at,created_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,'PENDING',?,?)
+                    """, item.id(), job.id(), wait.actor(), item.agentCode(), item.kind(), item.toolName(), item.question(),
+                    codec.json(item.options()), item.preview(), item.expiresAt(), System.currentTimeMillis());
+        }
+        database.update("""
+                UPDATE t_agent_run SET status='WAITING_HUMAN' WHERE root_run_id=? AND status='RUNNING'
+                """, job.id());
+        if (database.update("""
+                UPDATE t_agent_message SET status='WAITING_HUMAN' WHERE run_id=? AND role='assistant' AND status='RUNNING'
+                """, job.id()) != 1) throw new IceeBootException(409, ResponseMessage.Agent.RUN_INTERRUPTED);
+        database.update("INSERT INTO t_agent_job_chunk(run_id,last_sequence,payload) VALUES(?,?,?)",
+                job.id(), checkpoint.sequence, secrets.encrypt(codec.json(events)));
+    }
+
+    /** 回复操作已锁定任务，保持原排队顺序，避免同会话后续任务抢先执行。 */
+    public void requeue(String id, String fingerprint) {
+        Integer pending = database.queryForObject("""
+                SELECT COUNT(*) FROM t_agent_interaction WHERE run_id=? AND status='PENDING'
+                """, Integer.class, id);
+        if (pending != null && pending > 0) return;
+        String encrypted = database.queryForObject("SELECT request_cipher FROM t_agent_job WHERE run_id=?", String.class, id);
+        var previous = codec.read(secrets.decrypt(encrypted), Pending.class);
+        var next = new Pending(previous.input(), fingerprint, previous.continuation());
+        if (database.update("""
+                UPDATE t_agent_job SET status='QUEUED',queued_at=CURRENT_TIMESTAMP(3),request_cipher=?,updated_at=CURRENT_TIMESTAMP
+                WHERE run_id=? AND status='WAITING_HUMAN' AND cancel_requested=0
+                """, secrets.encrypt(codec.json(next)), id) != 1) {
+            throw new IceeBootException(409, ResponseMessage.Agent.HUMAN_CLOSED);
+        }
+    }
+
+    /** 退出等待后清理原轮次的所有待办，不能把回答或批准带入下一次调用。 */
+    private void endWait(String id, String status) {
+        database.update("""
+                UPDATE t_agent_interaction SET answer_cipher=NULL,consumed=1,
+                    status=CASE WHEN status<>'PENDING' THEN status WHEN expires_at<=? THEN 'EXPIRED' ELSE 'CANCELLED' END
+                WHERE run_id=? AND consumed=0
+                """, System.currentTimeMillis(), id);
+        database.update("""
+                UPDATE t_agent_run SET status=?,finished_at=CURRENT_TIMESTAMP
+                WHERE root_run_id=? AND status IN ('WAITING_HUMAN','RUNNING')
+                """, status, id);
+        database.update("""
+                UPDATE t_agent_message SET status=? WHERE run_id=? AND role='assistant'
+                AND status IN ('WAITING_HUMAN','RUNNING')
+                """, status, id);
+    }
+
+    /** 统一关闭拒绝或超时的整批调用，不再启动工作线程。 */
+    public void stopWaiting(String id, String status, String reason) {
+        if (database.update("""
+                UPDATE t_agent_job SET status=?,request_cipher=NULL,result_cipher=?,last_sequence=last_sequence+1,
+                  updated_at=CURRENT_TIMESTAMP WHERE run_id=? AND status='WAITING_HUMAN'
+                """, status, secrets.encrypt(reason), id) == 1) endWait(id, status);
     }
 
     /** 游标可落在块内，只重放尚未消费的事件。 */
@@ -185,14 +286,16 @@ public class AgentJobStorage {
                 .stream().flatMap(List::stream).filter(event -> event.sequence() > after).toList();
     }
 
-    /** 首次执行事件到达前也能记录取消请求。 */
+    /** 排队和挂起中的请求立即取消，运行中的任务交由执行节点中断。 */
+    @Transactional
     public void cancel(String id) {
-        database.update("""
+        int closed = database.update("""
                 UPDATE t_agent_job SET cancel_requested=1,request_cipher=NULL,
-                    last_sequence=last_sequence+CASE WHEN status='QUEUED' THEN 1 ELSE 0 END,
-                    status=CASE WHEN status='QUEUED' THEN 'CANCELLED' ELSE status END
-                WHERE run_id=? AND status IN ('QUEUED','RUNNING')
+                    last_sequence=last_sequence+1,status='CANCELLED',updated_at=CURRENT_TIMESTAMP
+                WHERE run_id=? AND status IN ('QUEUED','WAITING_HUMAN')
                 """, id);
+        if (closed == 1) endWait(id, "CANCELLED");
+        else database.update("UPDATE t_agent_job SET cancel_requested=1 WHERE run_id=? AND status='RUNNING'", id);
     }
 
     /** 没有输出的工具执行期间也要维持心跳。 */
@@ -201,8 +304,15 @@ public class AgentJobStorage {
     }
 
     /** 写入失败或节点意外退出时不重放已执行过的工具。 */
+    @Transactional
     public void fail(String id) {
-        database.update("UPDATE t_agent_job SET status='FAILED',last_sequence=last_sequence+1 WHERE run_id=? AND status='RUNNING'", id);
+        if (database.update("""
+                UPDATE t_agent_job SET status=CASE WHEN cancel_requested=1 THEN 'CANCELLED' ELSE 'FAILED' END,
+                    last_sequence=last_sequence+1 WHERE run_id=? AND status='RUNNING'
+                """, id) == 1) {
+            String status = database.queryForObject("SELECT status FROM t_agent_job WHERE run_id=?", String.class, id);
+            endWait(id, status);
+        }
     }
 
     /** 清理过期队列，未执行任务不会进入模型账本。 */
@@ -214,6 +324,7 @@ public class AgentJobStorage {
     }
 
     /** 如果回复已提交而事件批次尚未落盘，直接从终态检查点恢复，避免重复调用工具。 */
+    @Transactional
     public void sweep() {
         List<String> completed = database.queryForList("""
                 SELECT j.run_id FROM t_agent_job j JOIN t_agent_message m ON m.run_id=j.run_id AND m.user_id=j.user_id
@@ -235,16 +346,27 @@ public class AgentJobStorage {
                 """);
         // 节点意外退出时关闭失联待办，清除短暂存放的加密回答。
         long now = System.currentTimeMillis();
+        var expired = database.queryForList("""
+                SELECT j.run_id FROM t_agent_job j WHERE j.status='WAITING_HUMAN' AND EXISTS (
+                    SELECT 1 FROM t_agent_interaction i WHERE i.run_id=j.run_id AND i.consumed=0 AND i.expires_at<=?)
+                """, String.class, now);
+        for (String id : expired) stopWaiting(id, "TIMED_OUT", ResponseMessage.Agent.HUMAN_TIMEOUT);
+        var abandoned = database.query("""
+                SELECT j.run_id,j.status FROM t_agent_job j JOIN t_agent_message m ON m.run_id=j.run_id
+                WHERE m.role='assistant' AND m.status='WAITING_HUMAN'
+                  AND j.status NOT IN ('RUNNING','WAITING_HUMAN','QUEUED')
+                """, (row, index) -> java.util.Map.entry(row.getString(1), row.getString(2)));
+        for (var item : abandoned) endWait(item.getKey(), item.getValue());
         database.update("""
                 UPDATE t_agent_interaction SET consumed=1,answer_cipher=NULL,
                     status=CASE WHEN status<>'PENDING' THEN status WHEN expires_at<=? THEN 'EXPIRED' ELSE 'CANCELLED' END
                 WHERE consumed=0 AND (expires_at<=? OR run_id IN (
-                    SELECT run_id FROM t_agent_job WHERE status<>'RUNNING' OR cancel_requested=1))
+                    SELECT run_id FROM t_agent_job WHERE status NOT IN ('WAITING_HUMAN','QUEUED','RUNNING') OR cancel_requested=1))
                 """, now, now);
         database.update("DELETE FROM t_agent_interaction WHERE consumed=1 AND expires_at<?", now - 86400000L);
         database.update("""
                 DELETE FROM t_agent_job_chunk WHERE run_id IN
-                (SELECT run_id FROM t_agent_job WHERE status<>'RUNNING' AND updated_at<TIMESTAMPADD(DAY,-1,CURRENT_TIMESTAMP))
+                (SELECT run_id FROM t_agent_job WHERE status NOT IN ('WAITING_HUMAN','QUEUED','RUNNING') AND updated_at<TIMESTAMPADD(DAY,-1,CURRENT_TIMESTAMP))
                 """);
     }
 }

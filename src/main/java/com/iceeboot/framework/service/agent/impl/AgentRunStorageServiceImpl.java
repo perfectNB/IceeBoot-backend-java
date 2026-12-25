@@ -76,9 +76,10 @@ public class AgentRunStorageServiceImpl implements IAgentRunStorageService {
                 ResponseMessage.Agent.RUN_NOT_FOUND);
     }
 
+    /** 更新账本后返回同一笔费用，避免预算重复计价。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void modelCall(
+    public java.math.BigDecimal modelCall(
             String id,
             String run,
             String root,
@@ -117,6 +118,17 @@ public class AgentRunStorageServiceImpl implements IAgentRunStorageService {
         row.setUsageKnown(known);
         changed(calls.insert(row), ResponseMessage.Agent.MODEL_CALL_RECORD_FAILED);
         changed(runs.addUsage(run, in, out, cached, known), ResponseMessage.Agent.RUN_NOT_FOUND);
+        return row.getEstimatedCostCny();
+    }
+
+    /** 每日费用与用户请求额度采用相同 UTC 日界线，查询使用账本本地时区。 */
+    @Override
+    public java.math.BigDecimal dailyCost(long agentId, String userId) {
+        var midnight = java.time.LocalDate.now(java.time.ZoneOffset.UTC).atStartOfDay(java.time.ZoneOffset.UTC);
+        var zone = java.time.ZoneId.systemDefault();
+        var start = midnight.withZoneSameInstant(zone).toLocalDateTime();
+        var end = midnight.plusDays(1).withZoneSameInstant(zone).toLocalDateTime();
+        return calls.dailyCost(agentId, userId, start, end);
     }
 
     @Override

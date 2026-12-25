@@ -49,6 +49,7 @@ public class AgentModelStorageServiceImpl implements IAgentModelStorageService {
         return model(required(models.selectById(id), ResponseMessage.Agent.MODEL_NOT_FOUND));
     }
 
+    /** 历史版本及未声明视觉能力的连接按文本模型处理。 */
     private ModelConfig model(AgentModelDO m) {
         return new ModelConfig(
                 m.getId(),
@@ -61,9 +62,10 @@ public class AgentModelStorageServiceImpl implements IAgentModelStorageService {
                 m.getContextWindow(),
                 Boolean.TRUE.equals(m.getEnabled()),
                 codec.read(m.getGenerationJson(), Generation.class),
-                m.getInputPricePerMillion(), m.getOutputPricePerMillion());
+                m.getInputPricePerMillion(), m.getOutputPricePerMillion(), Boolean.TRUE.equals(m.getVisionEnabled()));
     }
 
+    /** 保存模型连接及其可接收的输入类型。 */
     @Override
     public long saveModel(ModelConfig m) {
         AgentModelDO row = new AgentModelDO();
@@ -78,6 +80,7 @@ public class AgentModelStorageServiceImpl implements IAgentModelStorageService {
         row.setModel(m.model());
         row.setContextWindow(m.contextWindow());
         row.setEnabled(m.enabled());
+        row.setVisionEnabled(m.visionEnabled());
         row.setGenerationJson(codec.json(m.generation()));
         if (m.id() == null) changed(models.insert(row), ResponseMessage.Agent.MODEL_CREATE_FAILED);
         else changed(models.updateById(row), ResponseMessage.Agent.MODEL_NOT_FOUND);

@@ -196,6 +196,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 row.setUrl(c.mcp().url());
                 row.setHeadersJson(codec.json(c.mcp().headers()));
                 row.setAllowedToolsJson(codec.json(c.mcp().allowedTools()));
+                row.setToolSignaturesJson(codec.json(c.mcp().toolSignatures()));
                 saveDetail(mcps, row, c.id() == null);
             }
             case SANDBOX -> {
@@ -296,6 +297,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 null);
     }
 
+    /** 还原 MCP 白名单及已锁定的工具签名。 */
     private Capability mcp(AgentMcpDO r) {
         return new Capability(
                 r.getId(),
@@ -309,7 +311,8 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 new McpConfig(
                         r.getUrl(),
                         codec.map(r.getHeadersJson(), String.class),
-                        codec.list(r.getAllowedToolsJson(), String.class)),
+                        codec.list(r.getAllowedToolsJson(), String.class),
+                        codec.map(r.getToolSignaturesJson(), String.class)),
                 null);
     }
 

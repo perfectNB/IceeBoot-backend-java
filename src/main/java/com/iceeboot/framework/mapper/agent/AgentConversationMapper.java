@@ -100,6 +100,23 @@ public interface AgentConversationMapper {
             @Param("session") String session,
             @Param("owner") String owner);
 
+    /** 已挂起的轮次仍独占逻辑会话，不能由另一个同步调用接管。 */
+    @Select("""
+            SELECT COUNT(*) FROM t_agent_message m
+            WHERE m.agent_id=#{agent} AND m.user_id=#{user} AND m.session_id=#{session}
+              AND m.role='assistant' AND (m.status='WAITING_HUMAN' OR (m.status='RUNNING' AND EXISTS (
+                  SELECT 1 FROM t_agent_job j WHERE j.run_id=m.run_id AND j.status='RUNNING')))
+            """)
+    int waiting(@Param("agent") long agent, @Param("user") String user, @Param("session") String session);
+
+    /** 仅对应的待办恢复后才继续原来的助手消息。 */
+    @Update("""
+            UPDATE t_agent_message SET status='RUNNING'
+            WHERE agent_id=#{agent} AND user_id=#{user} AND session_id=#{session}
+              AND run_id=#{run} AND role='assistant' AND status='WAITING_HUMAN'
+            """)
+    int resume(@Param("agent") long agent, @Param("user") String user, @Param("session") String session, @Param("run") String run);
+
     @Insert("""
             INSERT INTO t_agent_message(agent_id,user_id,session_id,run_id,role,content,status)
             VALUES(#{agentId},#{userId},#{sessionId},#{runId},#{role},#{content},#{status})

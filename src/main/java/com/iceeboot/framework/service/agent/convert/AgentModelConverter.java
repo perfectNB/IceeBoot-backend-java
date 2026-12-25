@@ -6,6 +6,7 @@ import com.iceeboot.framework.model.agent.*;
 public final class AgentModelConverter {
     private AgentModelConverter() {}
 
+    /** 回填主键时保留视觉声明和计价配置。 */
     public static ModelConfig withId(ModelConfig m, Long id) {
         return new ModelConfig(
                 id,
@@ -17,7 +18,7 @@ public final class AgentModelConverter {
                 m.model(),
                 m.contextWindow(),
                 m.enabled(),
-                m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion());
+                m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion(), m.visionEnabled());
     }
 
     public static Capability withId(Capability c, Long id) {
@@ -60,6 +61,7 @@ public final class AgentModelConverter {
                 a.childAgentIds(),
                 a.environment(),
                 a.askHumanEnabled(),
-                a.confirmTools());
+                a.confirmTools(),
+                a.runLimits());
     }
 }

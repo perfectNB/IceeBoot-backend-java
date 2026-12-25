@@ -66,6 +66,7 @@ public class AgentWorkbenchServiceImpl implements IAgentWorkbenchService {
         return new Dependencies(List.copyOf(distributions),List.copyOf(modules),python,node,List.copyOf(warnings));
     }
 
+    /** 复用发布校验，区分已核对远端签名的服务和存量手填白名单。 */
     @Override
     public AgentPreflightVO preflight(long agent) {
         long started=System.nanoTime();
@@ -85,7 +86,15 @@ public class AgentWorkbenchServiceImpl implements IAgentWorkbenchService {
         }
         checks.add(new AgentPreflightVO.Check("配置与能力绑定","PASS","模型已启用，技能、工具与子智能体绑定有效。",elapsed(started)));
         if(!p.children().isEmpty()) checks.add(new AgentPreflightVO.Check("子智能体环境","WARN","已校验发布绑定；子智能体使用各自的发布环境，需分别预检。",0));
-        if(p.capabilities().stream().anyMatch(c -> c.kind()==CapabilityKind.MCP)) checks.add(new AgentPreflightVO.Check("MCP 服务","WARN","已校验工具白名单配置；网络连通性和远端权限需实际调用验证。",0));
+        for (var capability : p.capabilities()) {
+            if (capability.kind() != CapabilityKind.MCP) continue;
+            String title = "MCP 服务 · " + capability.code();
+            if (capability.mcp().toolSignatures().isEmpty()) {
+                checks.add(new AgentPreflightVO.Check(title, "WARN", "旧版白名单仅核对名称，请测试连接并勾选工具以固定参数结构。", 0));
+            } else {
+                checks.add(new AgentPreflightVO.Check(title, "PASS", "已连接远端并核对工具目录和参数结构，未执行业务工具。", 0));
+            }
+        }
         Dependencies dependencies=dependencies(p);
         dependencies.warnings().forEach(w -> checks.add(new AgentPreflightVO.Check("依赖清单","WARN",w,0)));
         if(!p.agent().sandboxEnabled()) {

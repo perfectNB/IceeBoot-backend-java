@@ -70,6 +70,10 @@ public class AgentDefinitionDTO {
     @Size(max = 256)
     private List<@NotBlank @Size(max = 256) String> confirmTools;
 
+    @Schema(description = "父子智能体共享的执行限制")
+    @Valid
+    private AgentRunLimitsDTO runLimits;
+
     @Schema(description = "输出格式")
     @NotNull
     private OutputFormat outputFormat;

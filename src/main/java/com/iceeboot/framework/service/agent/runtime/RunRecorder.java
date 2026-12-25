@@ -32,22 +32,81 @@ public final class RunRecorder implements MiddlewareBase {
     private final IAgentPersistenceService store;
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean ended = new AtomicBoolean();
-    private final AtomicInteger modelBudget;
+    private final RunBudget runBudget;
+    private final Map<String, ToolRepetitionGuard.Attempt> pendingTools = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 挂起时冻结根任务的共享累计量。 */
+    public RunBudget.State budgetState() {
+        return runBudget.state();
+    }
+
+    /** 仅在后继任务首次运行前恢复，子智能体共用该实例。 */
+    public void restoreBudget(RunBudget.State state) {
+        runBudget.restore(state);
+    }
+
     private final Runnable acquireQuota;
     private AgentSessionLease sessionLease;
     private AgentRunControl limits;
     private ContextFeedback feedback;
-    private long interactionDeadline;
+    private long interactionTimeoutMillis;
     private HumanInteractionGate interactionGate;
 
-    /** 仅后台运行有可追踪的答复通道，嵌套智能体共享根任务截止时间。 */
-    public void enableInteractions(long deadline) {
-        this.interactionDeadline = deadline;
+    private RunContinuation continuation;
+    private boolean resuming;
+    private boolean pendingResume;
+    private volatile boolean suspended;
+
+    /** 每次恢复使用新的 SDK 执行编号，账本和外部流始终沿用同一个任务号。 */
+    public String executionId() {
+        if (resuming) return UUID.randomUUID().toString();
+        return id;
     }
 
-    /** 返回本轮交互截止时间，零表示没有人工答复通道。 */
-    long interactionDeadline() {
-        return interactionDeadline;
+    /** 仅在已验证归属的队列调度时恢复调用预算、序号、模型轮次。 */
+    public void continueJob(RunContinuation state) {
+        continuation = state;
+        if (!state.resuming()) {
+            state.traceId = traceId;
+            return;
+        }
+        traceId = state.traceId;
+        sequence.set(state.sequence);
+        restoreBudget(state.budget);
+        resumeActor();
+    }
+
+    /** 已记录的智能体从原工具批次继续，不再插入第二份执行记录。 */
+    private void resumeActor() {
+        resuming = true;
+        pendingResume = true;
+        started.set(true);
+        modelRound.set(continuation.rounds.getOrDefault(id, 0));
+    }
+
+    /** 返回本轮加密检查点的运行时副本。 */
+    RunContinuation continuation() {
+        return continuation;
+    }
+
+    /** 按父执行与委派编号查找挂起的子智能体。 */
+    boolean resumingChild(ToolUseBlock call) {
+        return continuation != null && continuation.children.containsKey(id + "/" + call.getId());
+    }
+
+    /** 根任务和子任务在 SDK 正常保存状态后才允许挂起。 */
+    public boolean suspended() {
+        return suspended;
+    }
+
+    /** 仅后台运行有可追踪的答复通道，嵌套智能体共享答复时限。 */
+    public void enableInteractions(long timeoutMillis) {
+        this.interactionTimeoutMillis = timeoutMillis;
+    }
+
+    /** 返回待办有效时长，零表示没有人工答复通道。 */
+    long interactionTimeoutMillis() {
+        return interactionTimeoutMillis;
     }
 
     /** 绑定本智能体已发布版本的执行前确认策略。 */
@@ -65,6 +124,7 @@ public final class RunRecorder implements MiddlewareBase {
         limits = control;
     }
     final RecallResults recallResults = new RecallResults();
+    final ModelMedia media = new ModelMedia();
     private String profileContext = "";
     private String questionId;
 
@@ -90,7 +150,7 @@ public final class RunRecorder implements MiddlewareBase {
         copy.add(index, context);
         return copy;
     }
-    private final String traceId;
+    private String traceId;
     private volatile String output = "";
     private static final int MAX_REASONING_CHARACTERS = 100_000;
     private final AtomicInteger modelRound = new AtomicInteger();
@@ -124,7 +184,11 @@ public final class RunRecorder implements MiddlewareBase {
     }
 
     private RunFiles files;
-    public void files(RunFiles value) { files=value; }
+    /** 只在根任务装配直接输入，子任务沿用沙箱文件交付机制。 */
+    public void files(RunFiles value) {
+        files = value;
+        if (value != null && id.equals(rootId)) media.prepare(snapshot, value);
+    }
     public RunFiles files() { return files; }
     public void observeProgress(java.util.function.Consumer<AgentProgress> listener) { progress = listener; }
 
@@ -140,10 +204,15 @@ public final class RunRecorder implements MiddlewareBase {
     @Override
     public Flux<AgentEvent> onActing(Agent agent, RuntimeContext context, ActingInput input,
             Function<ActingInput, Flux<AgentEvent>> next) {
-        Mono<Void> approval = Mono.empty();
-        if (interactionGate != null) approval = interactionGate.confirm(input.toolCalls());
-        return approval.thenMany(Flux.defer(() -> {
-            for (ToolUseBlock call : input.toolCalls()) {
+        return Flux.defer(() -> {
+            if (sessionLease != null) sessionLease.capture();
+            pendingResume = false;
+            if (interactionGate != null && interactionGate.pause(input.toolCalls())) {
+                return Flux.just(new RequestStopEvent("等待用户答复", GenerateReason.PERMISSION_ASKING));
+            }
+            var newCalls = input.toolCalls().stream().filter(call -> !resumingChild(call)).toList();
+            runBudget.beforeTools(snapshot.agent().code(), newCalls, pendingTools);
+            for (ToolUseBlock call : newCalls) {
                 stages.put("tool:" + call.getId(),new Stage("工具 · " + call.getName(),System.nanoTime()));
                 String title = "调用工具";
                 if (call.getName().equals("load_skill_through_path")) title = "加载技能";
@@ -153,10 +222,11 @@ public final class RunRecorder implements MiddlewareBase {
                 progress(AgentProgressType.TOOL_STARTED, title + " · " + call.getName(),
                         com.iceeboot.framework.service.agent.support.AgentProgressPreview.input(call.getInput()), call.getId(), call.getName(), "RUNNING");
             }
-            return next.apply(input);
-        }));
+            return runBudget.enforceSandbox(snapshot, input.toolCalls(), Flux.defer(() -> next.apply(input)));
+        });
     }
 
+    /** 输出进度并把工具增量送入重复检测，不额外持有完整结果。 */
     private void publish(AgentEvent event) {
         if (event instanceof ModelCallStartEvent model) {
             if (!partial.isEmpty()) progress(AgentProgressType.PHASE, "阶段输出",
@@ -183,6 +253,8 @@ public final class RunRecorder implements MiddlewareBase {
             progress(AgentProgressType.TEXT_DELTA, "正在回复", text.getDelta(), text.getReplyId(), "", "RUNNING");
         }
         else if (event instanceof ToolResultTextDeltaEvent text) {
+            var attempt = pendingTools.get(text.getToolCallId());
+            if (attempt != null) attempt.update(text.getDelta());
             var result = toolOutputs.computeIfAbsent(text.getToolCallId(), key -> new StringBuilder());
             synchronized (result) {
                 if (result.length() < com.iceeboot.framework.service.agent.support.AgentProgressPreview.MAX_CHARACTERS * 2)
@@ -190,6 +262,11 @@ public final class RunRecorder implements MiddlewareBase {
             }
         } else if (event instanceof ToolResultEndEvent result) {
             endStage("tool:" + result.getToolCallId(),result.getState().name());
+            var attempt = pendingTools.remove(result.getToolCallId());
+            if (attempt != null && runBudget.complete(snapshot.agent().code(), attempt, result.getState().name())) {
+                progress(AgentProgressType.PHASE, "重复调用提醒", "相同工具和参数多次返回相同结果，已提示模型调整。",
+                        result.getToolCallId(), result.getToolCallName(), "WARNING");
+            }
             var output = toolOutputs.remove(result.getToolCallId());
             if ("ask_human".equals(result.getToolCallName())) output = new StringBuilder("用户答复已处理");
             progress(AgentProgressType.TOOL_FINISHED, (result.getState().name().equals("DENIED") ? "工具被拒绝 · " : result.getState().name().equals("ERROR") ? "工具执行失败 · " : "工具返回 · ") + result.getToolCallName(),
@@ -216,6 +293,8 @@ public final class RunRecorder implements MiddlewareBase {
         this(rootId, parentId, p, caller, store, budget, () -> {});
     }
 
+    /** 根任务使用发布时的限制，包含平台原有的模型硬上限。 */
+    /** 按根任务发布配置创建共享预算。 */
     public RunRecorder(
             String rootId,
             String parentId,
@@ -230,9 +309,9 @@ public final class RunRecorder implements MiddlewareBase {
                 p,
                 caller,
                 store,
-                budget,
+                new RunBudget(p, caller.userId(), store, budget),
                 acquireQuota,
-                com.iceeboot.framework.service.agent.support.AgentDiagnostics.traceId());
+                com.iceeboot.framework.service.agent.support.AgentDiagnostics.traceId(), null);
     }
 
     /** 根任务可预分配执行编号，子调用始终独立记账。 */
@@ -242,10 +321,12 @@ public final class RunRecorder implements MiddlewareBase {
             PublishedAgent p,
             Caller caller,
             IAgentPersistenceService store,
-            AtomicInteger budget,
+            RunBudget budget,
             Runnable acquireQuota,
-            String traceId) {
-        if (rootId != null && (parentId == null || parentId.isBlank())) {
+            String traceId, String resumedId) {
+        if (resumedId != null) {
+            this.id = resumedId;
+        } else if (rootId != null && (parentId == null || parentId.isBlank())) {
             this.id = rootId;
         } else {
             this.id = UUID.randomUUID().toString();
@@ -257,9 +338,10 @@ public final class RunRecorder implements MiddlewareBase {
         this.snapshot = p;
         this.caller = caller;
         this.store = store;
-        this.modelBudget = budget;
+        this.runBudget = budget;
     }
 
+    /** 首次调用新建执行账本，恢复时保留同一条。 */
     public void start(List<Msg> messages) {
         if (started.compareAndSet(false, true)) {
             store.startRun(id, rootId, parentId, snapshot, caller.userId(), store.json(messages));
@@ -278,9 +360,23 @@ public final class RunRecorder implements MiddlewareBase {
 
     /** 子任务保留独立账本，共用本轮预算。 */
     public RunRecorder child(PublishedAgent child, Caller childCaller) {
-        RunRecorder result = new RunRecorder(rootId, id, child, childCaller, store, modelBudget, acquireQuota, traceId);
+        return child(child, childCaller, null);
+    }
+
+    /** 续跑时 SDK 只执行待处理调用，不重复追加输入。 */
+    boolean resuming() {
+        return resuming;
+    }
+
+    /** 按委派调用编号打开挂起前的子智能体会话。 */
+    RunRecorder child(PublishedAgent child, Caller childCaller, String callId) {
+        String resumedId = null;
+        if (continuation != null && callId != null) resumedId = continuation.children.remove(id + "/" + callId);
+        RunRecorder result = new RunRecorder(rootId, id, child, childCaller, store, runBudget, acquireQuota, traceId, resumedId);
+        result.continuation = continuation;
+        if (resumedId != null) result.resumeActor();
         result.limits = limits;
-        result.interactionDeadline = interactionDeadline;
+        result.interactionTimeoutMillis = interactionTimeoutMillis;
         result.progress = progress;
         result.files = files;
         result.sequence = sequence;
@@ -400,26 +496,28 @@ public final class RunRecorder implements MiddlewareBase {
                     List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
                 return Flux.defer(
                         () -> {
+                            if (pendingResume) throw new IceeBootException(ResponseMessage.Agent.RUN_INTERRUPTED);
+                            if (!compaction && modelRound.get() > snapshot.agent().maxRounds()) {
+                                throw new IceeBootException(ResponseMessage.Agent.EXECUTION_MAX_ROUNDS_EXCEEDED);
+                            }
                             if (sessionLease != null) sessionLease.capture();
-                            var input = withMemory(messages, compaction);
-                            var requestMessages = recallResults.forModel(input, compaction);
+                            var memory = withMemory(messages, compaction);
+                            var input = runBudget.withWarning(snapshot.agent().code(), memory, compaction);
+                            var recalled = recallResults.forModel(input, compaction);
+                            var requestMessages = media.forModel(recalled, questionId, connection, compaction);
                             boolean expanded = requestMessages != input;
                             if (connection != null && (expanded || connection == snapshot.fallbackModel())) {
                                 ContextBudget.check(connection, snapshot.agent().generation(),
                                         new ModelCallInput(requestMessages, tools, options, delegate));
                             }
-                            if (modelBudget.decrementAndGet() < 0)
-                                return Flux.error(
-                                        new IceeBootException(
-                                                ResultCodeEnum.ERROR.getCode(),
-                                                ResponseMessage.Agent
-                                                        .EXECUTION_MODEL_BUDGET_EXCEEDED));
+                            runBudget.beforeModel();
                             acquireQuota.run();
                             if (!compaction) endStage("ENVIRONMENT", "SUCCEEDED");
                             String callId = UUID.randomUUID().toString();
                             if (compaction) beginStage("CONTEXT_COMPACTION", "整理较早对话上下文");
                             long modelStarted = System.nanoTime();
                             AtomicBoolean firstToken = new AtomicBoolean();
+                            AtomicBoolean receivedResponse = new AtomicBoolean();
                             AtomicReference<String> modelStatus = new AtomicReference<>("SUCCEEDED");
                             AtomicReference<ChatUsage> usage = new AtomicReference<>();
                             StringBuilder content = new StringBuilder();
@@ -437,7 +535,7 @@ public final class RunRecorder implements MiddlewareBase {
                                                 }
                                             }
                                             Long cached = ModelTokenUsage.confirmedCachedTokens(u);
-                                            store.modelCall(
+                                            var amount = store.modelCall(
                                                     callId,
                                                     id,
                                                     rootId,
@@ -448,13 +546,13 @@ public final class RunRecorder implements MiddlewareBase {
                                                     u == null ? 0 : u.getInputTokens(),
                                                     u == null ? 0 : u.getOutputTokens(),
                                                     cached, BillingSource.of(connection, ModelTokenUsage.confirmedWriteTokens(u)), u != null);
+                                            runBudget.record(u, amount, receivedResponse.get());
                                             measured(AgentProgressType.MODEL_FINISHED,compaction ? "上下文整理模型调用" : "模型调用",callId,modelStatus.get(),
                                                     (System.nanoTime()-modelStarted)/1_000_000,
                                                     u == null ? 0L : (long)u.getInputTokens(),
                                                     u == null ? 0L : (long)u.getOutputTokens(),cached,u != null);
                                         }
                                     };
-                            AtomicBoolean receivedResponse = new AtomicBoolean();
                             Flux<ChatResponse> responses = Flux.defer(() -> delegate.stream(requestMessages, tools, options));
                             if (backup != null) {
                                 responses = responses.timeout(Mono.delay(AgentModelFactory.REQUEST_TIMEOUT), response -> Mono.never());
@@ -465,7 +563,7 @@ public final class RunRecorder implements MiddlewareBase {
                                             && !(error instanceof java.util.concurrent.CancellationException), BeforeResponseFailure::new)
                                     .doOnNext(
                                             r -> {
-                                                receivedResponse.set(true);
+                                                if (receivedResponse.compareAndSet(false, true) && !compaction) media.consumed();
                                                 if (!compaction && r.getContent() != null && !r.getContent().isEmpty() && firstToken.compareAndSet(false,true))
                                                     measured(AgentProgressType.MODEL_FIRST_TOKEN,"模型首个内容",callId,"SUCCEEDED",
                                                             (System.nanoTime()-modelStarted)/1_000_000,null,null,null,null);
@@ -494,6 +592,7 @@ public final class RunRecorder implements MiddlewareBase {
         };
     }
 
+    /** SDK 停在未执行的工具批次时保留会话，不生成伪成功记录。 */
     @Override
     public Flux<AgentEvent> onAgent(
             Agent agent,
@@ -513,11 +612,20 @@ public final class RunRecorder implements MiddlewareBase {
                                                     ResponseMessage.Agent
                                                             .EXECUTION_MAX_ROUNDS_EXCEEDED);
                                         if (event instanceof AgentResultEvent result) {
+                                            var reason = result.getResult().getGenerateReason();
+                                            if (continuation != null && !continuation.pending.isEmpty()
+                                                    && (reason == GenerateReason.PERMISSION_ASKING || reason == GenerateReason.TOOL_SUSPENDED)) {
+                                                suspended = true;
+                                                continuation.rounds.put(id, modelRound.get());
+                                                return;
+                                            }
                                             output = text(result.getResult());
                                             validate(output);
                                         }
                                     })
-                            .doOnComplete(() -> finish("SUCCEEDED", ""))
+                            .doOnComplete(() -> {
+                                if (!suspended) finish("SUCCEEDED", "");
+                            })
                             .doOnError(this::fail)
                             .doOnCancel(
                                     () ->

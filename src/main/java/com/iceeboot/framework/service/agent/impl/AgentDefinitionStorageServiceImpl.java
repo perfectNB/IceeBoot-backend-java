@@ -71,6 +71,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
         row.setPlanMode(a.planMode());
         row.setAskHumanEnabled(a.askHumanEnabled());
         row.setConfirmToolsJson(codec.json(a.confirmTools()));
+        row.setRunLimitsJson(codec.json(a.runLimits()));
         row.setOutputFormat(a.outputFormat().name());
         row.setOutputSchemaJson(codec.json(a.outputSchema()));
         row.setGenerationJson(codec.json(a.generation()));
@@ -120,7 +121,8 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
                         codec.list(r.getChildAgentIdsJson(), Long.class),
                         codec.map(r.getEnvironmentJson(), String.class),
                         Boolean.TRUE.equals(r.getAskHumanEnabled()),
-                        codec.list(r.getConfirmToolsJson(), String.class));
+                        codec.list(r.getConfirmToolsJson(), String.class),
+                        codec.read(r.getRunLimitsJson(), AgentRunLimits.class));
         return new AgentView(draft, r.getActiveReleaseId(), r.getActiveVersion(), r.getCallCount(),
                 r.getTotalInputTokens(), r.getTotalOutputTokens(), r.getTotalCachedTokens());
     }

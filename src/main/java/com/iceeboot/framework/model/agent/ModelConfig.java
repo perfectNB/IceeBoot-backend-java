@@ -19,7 +19,16 @@ public record ModelConfig(
         boolean enabled,
         @Valid Generation generation,
         BigDecimal inputPricePerMillion,
-        BigDecimal outputPricePerMillion) {
+        BigDecimal outputPricePerMillion,
+        boolean visionEnabled) {
+    /** 兼容旧版连接与没有视觉声明的发布快照。 */
+    public ModelConfig(Long id, String name, Provider provider, Protocol protocol, String baseUrl,
+                       String apiKey, String model, Integer contextWindow, boolean enabled, Generation generation,
+                       BigDecimal inputPricePerMillion, BigDecimal outputPricePerMillion) {
+        this(id, name, provider, protocol, baseUrl, apiKey, model, contextWindow, enabled, generation,
+                inputPricePerMillion, outputPricePerMillion, false);
+    }
+
     public ModelConfig(Long id, String name, Provider provider, Protocol protocol, String baseUrl,
                        String apiKey, String model, Integer contextWindow, boolean enabled, Generation generation) {
         this(id, name, provider, protocol, baseUrl, apiKey, model, contextWindow, enabled, generation, null, null);

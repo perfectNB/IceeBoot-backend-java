@@ -62,6 +62,10 @@ public class AgentProperties {
 
     @jakarta.validation.constraints.Min(1)
     private int executionTimeoutSeconds = 300;
+    /** 人工答复的独立有效期，挂起期间不消耗执行时限。 */
+    @jakarta.validation.constraints.Min(1)
+    @jakarta.validation.constraints.Max(604800)
+    private int interactionTimeoutSeconds = 86400;
 
     @jakarta.validation.constraints.Min(1)
     private int maxConcurrentRuns = 8;

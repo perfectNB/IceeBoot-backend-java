@@ -2042,5 +2042,12 @@
     "name": "答复人工待办",
     "code": "ai:run:reply:api",
     "parentCode": "ai:run"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/mcps/discover",
+    "name": "测试连接并发现工具",
+    "code": "ai:mcp:discover:api",
+    "parentCode": "ai:mcp"
   }
 ]

@@ -71,7 +71,7 @@ public class AgentJobWorker {
             started = jobs.start(job, properties.getQueueTimeoutSeconds());
             if (!started) return;
             notifier.publish(job.id(), List.of());
-            Flux.defer(() -> execution.background(job.code(), pending.input(), caller, job.id()))
+            Flux.defer(() -> execution.background(job.code(), pending.input(), caller, job.id(), pending.continuation()))
                     .bufferTimeout(64, Duration.ofMillis(120), true)
                     .publishOn(Schedulers.boundedElastic(), 8)
                     .doOnNext(batch -> persist(job, pending, batch))
@@ -98,13 +98,17 @@ public class AgentJobWorker {
             return;
         }
         AgentProgress last = events.getLast();
-        if (last.sequence() == 1 && last.type() == AgentProgressType.ERROR
+        if (last.sequence() == pending.continuation().sequence + 1 && last.type() == AgentProgressType.ERROR
                 && ResponseMessage.Agent.EXECUTION_CAPACITY_EXCEEDED.equals(last.text()) && jobs.defer(job, pending)) return;
         String status = "RUNNING";
         if (last.type() == AgentProgressType.RUN_FINISHED || last.type() == AgentProgressType.ERROR) {
             status = last.status();
         }
-        jobs.append(job.id(), events, status);
+        if ("WAITING_HUMAN".equals(last.status())) {
+            jobs.pause(job, pending, events);
+        } else {
+            jobs.append(job.id(), events, status);
+        }
         notifier.publish(job.id(), events);
     }
 }

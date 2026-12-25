@@ -13,7 +13,8 @@ public interface IAgentRunStorageService {
 
     void finishRun(String id, String status, String output, String error);
 
-    void modelCall(
+    /** 返回与用量账本一致的本次预估费用，缺少计价依据时返回空。 */
+    java.math.BigDecimal modelCall(
             String id,
             String run,
             String root,
@@ -26,6 +27,9 @@ public interface IAgentRunStorageService {
             Long cached,
             BillingSource billing,
             boolean known);
+
+    /** 查询当前 UTC 日内该用户在根智能体上产生的已知费用。 */
+    java.math.BigDecimal dailyCost(long agentId, String userId);
 
     UsageOverviewVO usageOverview(UsagePeriod period);
 

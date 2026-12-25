@@ -148,83 +148,51 @@ public class HarnessRuntimeFactory {
                             child.agent().description() == null
                                     ? child.agent().name()
                                     : child.agent().description(),
-                            task ->
-                                    Mono.defer(
-                                            () -> {
-                                                RunRecorder childRun =
-                                                        recorder.child(child, caller);
-                                                var input = List.<Msg>of(new UserMessage(task));
-                                                childRun.start(input);
-                                                return Mono.defer(
-                                                                () -> {
-                                                                    HarnessAgent childAgent =
-                                                                            create(
-                                                                                    child,
-                                                                                    caller,
-                                                                                    childRun,
-                                                                                    budget,
-                                                                                    resources,
-                                                                                    childRun.id);
-                                                                    resources.add(childAgent);
-                                                                    RuntimeContext ctx =
-                                                                            RuntimeContext.builder()
-                                                                                    .userId(
-                                                                                            caller
-                                                                                                    .userId())
-                                                                                    .sessionId(
-                                                                                            childRun.id)
-                                                                                    .runId(
-                                                                                            childRun.id)
-                                                                                    .build();
-                                                                    AgentSessionLease lease =
-                                                                            new AgentSessionLease(
-                                                                                    childAgent,
-                                                                                    ctx);
-                                                                    childRun.trackSession(lease);
-                                                                    resources.add(0, lease);
-                                                                    Mono<Msg> call =
-                                                                            child.agent()
-                                                                                                    .outputFormat()
-                                                                                            == OutputFormat
-                                                                                                    .JSON_SCHEMA
-                                                                                    ? childAgent
-                                                                                            .call(
-                                                                                                    input,
-                                                                                                    new com
-                                                                                                                    .fasterxml
-                                                                                                                    .jackson
-                                                                                                                    .databind
-                                                                                                                    .ObjectMapper()
-                                                                                                            .valueToTree(
-                                                                                                                    child.agent()
-                                                                                                                            .outputSchema()),
-                                                                                                    ctx)
-                                                                                    : childAgent
-                                                                                            .call(
-                                                                                                    input,
-                                                                                                    ctx);
-                                                                    return call.doFinally(
-                                                                            signal -> {
-                                                                                try {
-                                                                                    childAgent
-                                                                                            .close();
-                                                                                } finally {
-                                                                                    lease.close();
-                                                                                    resources
-                                                                                            .remove(
-                                                                                                    lease);
-                                                                                }
-                                                                                resources.remove(
-                                                                                        childAgent);
-                                                                            });
-                                                                })
-                                                        .doOnError(childRun::fail);
-                                            })));
+                            (callId, task) -> Mono.defer(() -> {
+                                RunRecorder childRun = recorder.child(child, caller, callId);
+                                List<Msg> input;
+                                if (childRun.resuming()) input = List.of();
+                                else input = List.of(new UserMessage(task));
+                                childRun.start(input);
+                                return Mono.defer(() -> {
+                                    HarnessAgent childAgent = create(child, caller, childRun, budget, resources, childRun.id);
+                                    resources.add(childAgent);
+                                    RuntimeContext context = RuntimeContext.builder().userId(caller.userId())
+                                            .sessionId(childRun.id).runId(childRun.executionId()).build();
+                                    AgentSessionLease lease = new AgentSessionLease(childAgent, context);
+                                    childRun.trackSession(lease);
+                                    resources.add(0, lease);
+                                    Mono<Msg> call;
+                                    if (child.agent().outputFormat() == OutputFormat.JSON_SCHEMA) {
+                                        call = childAgent.call(input, new com.fasterxml.jackson.databind.ObjectMapper()
+                                                .valueToTree(child.agent().outputSchema()), context);
+                                    } else {
+                                        call = childAgent.call(input, context);
+                                    }
+                                    return call.doOnNext(result -> {
+                                        if (childRun.suspended()) {
+                                            recorder.continuation().children.put(recorder.id + "/" + callId, childRun.id);
+                                        }
+                                    }).doFinally(signal -> {
+                                        try {
+                                            childAgent.close();
+                                        } finally {
+                                            lease.close();
+                                            resources.remove(lease);
+                                            resources.remove(childAgent);
+                                        }
+                                    });
+                                }).doOnError(childRun::fail);
+                            })));
         }
-        boolean canAsk = p.agent().askHumanEnabled() && recorder.interactionDeadline() > 0 && interactions != null;
+        // 保留历史发布版中同名的自定义工具，不向文本模型提供内置看图能力。
+        if (p.agent().sandboxEnabled() && p.model().visionEnabled() && !toolkit.getToolNames().contains("view_image")) {
+            toolkit.registerAgentTool(new ViewImageTool(recorder.media));
+        }
+        boolean canAsk = p.agent().askHumanEnabled() && recorder.interactionTimeoutMillis() > 0 && interactions != null;
         if (canAsk || !p.agent().confirmTools().isEmpty()) {
             var gate = new HumanInteractionGate(interactions, p, caller, recorder,
-                    recorder.interactionDeadline(), Set.copyOf(toolkit.getToolNames()));
+                    recorder.interactionTimeoutMillis(), Set.copyOf(toolkit.getToolNames()));
             if (canAsk) toolkit.registerAgentTool(gate);
             recorder.requireConfirmation(gate);
         }
@@ -326,8 +294,8 @@ public class HarnessRuntimeFactory {
                     .previewChars(contextPolicy.getToolPreviewCharacters()).evictionPath(ToolResultFileStore.PATH)
                     .excludedToolNames(excluded).build());
         } else builder.disableToolResultEviction();
-        // 失败后不自动重放未确认的工具调用，恢复操作由用户明确发起。
-        builder.enablePendingToolRecovery(false);
+        // 普通新消息把孤立工具补为失败结果，只有经校验的续跑才允许 SDK 继续原调用。
+        builder.enablePendingToolRecovery(!recorder.resuming());
         if(p.agent().sandboxEnabled() && recorder.files()!=null) builder.artifactDeliveryTarget(recorder.files().delivery(recorder));
         List<Capability> skills =
                 p.capabilities().stream().filter(c -> c.kind() == CapabilityKind.SKILL).toList();

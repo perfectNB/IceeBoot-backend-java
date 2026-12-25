@@ -33,7 +33,8 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
                     "V002__agent_operations.sql",
                     "V003__active_code_indexes.sql", "V006__agent_sessions.sql", "V009__agent_progress.sql", "V012__agent_files.sql", "V014__agent_schedules.sql", "V016__agent_memory.sql", "V020__agent_cached_tokens.sql", "V021__model_usage_overview.sql", "V023__payment_entitlements.sql", "V025__approval_workflow.sql", "V027__approval_engine.sql", "V029__approval_intake.sql", "V031__approval_audience.sql", "V033__approval_launch_roles.sql", "V035__approval_draft_name.sql",
                     "V036__model_fallback_and_rates.sql", "V037__agent_jobs.sql", "V039__agent_job_queue.sql", "V040__agent_sandbox_pool.sql",
-                    "V042__agent_knowledge_documents.sql", "V043__agent_interactions.sql");
+                    "V042__agent_knowledge_documents.sql", "V043__agent_interactions.sql",
+                    "V045__agent_run_limits.sql", "V046__agent_vision.sql", "V047__agent_mcp_signatures.sql");
 
     @Override
     public void run(ApplicationArguments args) {
@@ -47,7 +48,7 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
     public void migratePermissions() {
         migrate(List.of("V004__operations_permissions.sql", "V005__framework_permissions.sql", "V007__session_permissions.sql", "V008__skill_import_permissions.sql", "V010__agent_stream_permissions.sql",
                 "V011__authorization_indexes.sql", "V013__agent_workbench_permissions.sql", "V015__agent_schedule_permissions.sql", "V017__agent_memory_permissions.sql", "V018__embed_agent_memory_menu.sql", "V019__general_user_profiles.sql", "V022__model_usage_permission.sql", "V024__payment_detail_permission.sql", "V026__approval_permissions.sql", "V028__approval_design_menu.sql", "V030__approval_intake_permission.sql", "V032__approval_launch_menu.sql", "V034__personal_approval_menus.sql", "V038__agent_job_permissions.sql", "V041__agent_sandbox_permissions.sql",
-                "V044__agent_interaction_permissions.sql"));
+                "V044__agent_interaction_permissions.sql", "V048__agent_mcp_discovery_permission.sql"));
     }
 
     private synchronized void migrate(List<String> migrations) {

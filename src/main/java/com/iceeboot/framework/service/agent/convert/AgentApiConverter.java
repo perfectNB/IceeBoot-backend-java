@@ -97,6 +97,7 @@ public class AgentApiConverter {
         return result;
     }
 
+    /** 转换 MCP 资源时保留用户明确勾选的工具与签名。 */
     public Capability capability(AgentMcpDTO request, Long id) {
         return new Capability(
                 id,
@@ -107,7 +108,7 @@ public class AgentApiConverter {
                 request.isEnabled(),
                 null,
                 null,
-                new McpConfig(request.getUrl(), request.getHeaders(), request.getAllowedTools()),
+                new McpConfig(request.getUrl(), request.getHeaders(), request.getAllowedTools(), request.getToolSignatures()),
                 null);
     }
 

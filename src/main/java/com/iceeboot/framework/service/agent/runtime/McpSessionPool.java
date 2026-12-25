@@ -87,17 +87,19 @@ final class McpSessionPool implements AutoCloseable {
 
     /** 使用发布快照中的固定请求头，禁止传递本地登录令牌。 */
     McpSessionPool(AgentSecrets secrets) {
-        this(capability -> {
-            var config = capability.mcp();
-            var builder = McpClientBuilder.create(capability.code())
-                    .streamableHttpTransport(config.url())
-                    .timeout(CALL_TIMEOUT)
-                    .initializationTimeout(CONNECT_TIMEOUT);
-            if (config.headers() != null) {
-                config.headers().forEach((name, value) -> builder.header(name, secrets.decrypt(value)));
-            }
-            return builder.buildAsync().block(CONNECT_TIMEOUT);
-        }, Clock.systemUTC());
+        this(capability -> connect(capability.code(), capability.mcp(), secrets), Clock.systemUTC());
+    }
+
+    /** 连接测试和运行期使用完全相同的 HTTP 传输、认证及超时。 */
+    static McpClientWrapper connect(String name, McpConfig config, AgentSecrets secrets) {
+        var builder = McpClientBuilder.create(name)
+                .streamableHttpTransport(config.url())
+                .timeout(CALL_TIMEOUT)
+                .initializationTimeout(CONNECT_TIMEOUT);
+        if (config.headers() != null) {
+            config.headers().forEach((key, value) -> builder.header(key, secrets.decrypt(value)));
+        }
+        return builder.buildAsync().block(CONNECT_TIMEOUT);
     }
 
     /** 支持替换内存传输和时间源验证生命周期。 */
@@ -205,6 +207,7 @@ final class McpSessionPool implements AutoCloseable {
         if (names.isEmpty() || !names.containsAll(capability.mcp().allowedTools())) {
             throw new IceeBootException(ResponseMessage.Agent.MCP_TOOL_NOT_FOUND.formatted(capability.code()));
         }
+        McpToolDirectory.verify(capability.code(), capability.mcp(), allowed);
         session.tools = List.copyOf(allowed);
         session.validUntil = clock.instant().plus(CATALOG_TTL);
     }
@@ -221,7 +224,9 @@ final class McpSessionPool implements AutoCloseable {
             try {
                 // 一段时间没有流量的连接先通过只读的 listTools 验活，失败后不重试业务工具。
                 boolean check = !clock.instant().isBefore(session.lastUse.plus(CHECK_AFTER));
-                if (session.client == null || !fresh || check) discover(session, capability);
+                // 已签名工具在实际调用前再次校验，防止缓存期内参数被远端替换。
+                boolean verifyCall = !catalogOnly && !capability.mcp().toolSignatures().isEmpty();
+                if (session.client == null || !fresh || check || verifyCall) discover(session, capability);
                 T result = operation.apply(session);
                 session.lastUse = clock.instant();
                 session.breaker.onSuccess();

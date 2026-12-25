@@ -1,0 +1,1 @@
+ALTER TABLE t_agent_model ADD COLUMN vision_enabled BOOLEAN NOT NULL DEFAULT FALSE;

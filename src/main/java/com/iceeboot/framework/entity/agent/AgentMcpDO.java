@@ -52,4 +52,8 @@ public class AgentMcpDO extends IceeBootDO {
             jdbcType = JdbcType.LONGVARCHAR,
             updateStrategy = FieldStrategy.ALWAYS)
     private String allowedToolsJson;
+
+    @Schema(description = "已勾选工具的参数结构指纹")
+    @TableField(value = "tool_signatures_json", jdbcType = JdbcType.LONGVARCHAR, updateStrategy = FieldStrategy.ALWAYS)
+    private String toolSignaturesJson;
 }

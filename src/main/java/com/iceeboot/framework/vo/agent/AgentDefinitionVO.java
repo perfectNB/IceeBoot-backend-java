@@ -59,6 +59,9 @@ public class AgentDefinitionVO {
     @Schema(description = "执行前需用户确认的工具，* 表示全部")
     private List<String> confirmTools;
 
+    @Schema(description = "父子智能体共享的执行限制")
+    private AgentRunLimitsVO runLimits;
+
     @Schema(description = "输出格式")
     private OutputFormat outputFormat;
 

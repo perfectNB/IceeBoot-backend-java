@@ -53,6 +53,10 @@ public class AgentModelDO extends IceeBootDO {
     @TableField(value = "enabled", updateStrategy = FieldStrategy.ALWAYS)
     private Boolean enabled;
 
+    @Schema(description = "模型是否支持图片输入")
+    @TableField(value = "vision_enabled", updateStrategy = FieldStrategy.ALWAYS)
+    private Boolean visionEnabled;
+
     @Schema(description = "生成参数 JSON")
     @TableField(
             value = "generation_json",

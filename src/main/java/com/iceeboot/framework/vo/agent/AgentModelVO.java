@@ -41,6 +41,9 @@ public class AgentModelVO {
     @Schema(description = "是否启用")
     private boolean enabled;
 
+    @Schema(description = "模型支持图片输入，按会话发布版本生效")
+    private boolean visionEnabled;
+
     @Schema(description = "生成参数")
     private AgentGenerationVO generation;
 

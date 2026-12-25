@@ -1,6 +1,8 @@
 package com.iceeboot.framework.service.agent.impl;
 
 import com.iceeboot.framework.service.agent.memory.MemorySettingsService;
+import com.iceeboot.framework.service.agent.runtime.McpToolDirectory;
+import com.iceeboot.framework.vo.agent.AgentMcpToolVO;
 
 import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
@@ -39,6 +41,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         return store.models().stream().map(this::mask).toList();
     }
 
+    /** 保存模型及视觉配置，保留原有密钥合并规则。 */
     @Override
     public ModelConfig saveModel(ModelConfig m) {
         endpoint(m.baseUrl());
@@ -67,7 +70,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                         m.model(),
                         m.contextWindow(),
                         m.enabled(),
-                        m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion());
+                        m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion(), m.visionEnabled());
         if (saved.apiKey() == null || saved.apiKey().isEmpty())
             throw new IceeBootException(ResponseMessage.Agent.MODEL_API_KEY_REQUIRED);
         return mask(AgentModelConverter.withId(saved, store.saveModel(saved)));
@@ -86,6 +89,34 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     @Override
     public Capability capability(long id) {
         return mask(store.capability(id));
+    }
+
+    /** 只测试编辑态表单，禁止跨类型、跨地址借用已保存的请求头。 */
+    @Override
+    public List<AgentMcpToolVO> discoverMcp(Long id, String url, Map<String, String> headers) {
+        endpoint(url);
+        McpConfig original = null;
+        if (id != null) {
+            Capability old = store.capability(id);
+            require(old.kind() == CapabilityKind.MCP, ResponseMessage.Agent.RESOURCE_TYPE_MISMATCH);
+            original = old.mcp();
+        }
+        return McpToolDirectory.discover(new McpConfig(url, mcpHeaders(url, headers, original), List.of()), secrets);
+    }
+
+    /** 旧占位符只能用于原服务原字段，地址变更必须显式提交新值。 */
+    private Map<String, String> mcpHeaders(String url, Map<String, String> headers, McpConfig original) {
+        if (headers == null) return Map.of();
+        Map<String, String> previous = Map.of();
+        if (original != null && original.url().equals(url) && original.headers() != null) previous = original.headers();
+        for (var entry : headers.entrySet()) {
+            var name = entry.getKey();
+            var value = entry.getValue();
+            require(name != null && !name.isBlank() && value != null && !value.contains("\r") && !value.contains("\n"),
+                    ResponseMessage.Agent.HEADER_OR_ENVIRONMENT_KEY_INVALID);
+            if (AgentSecrets.MASK.equals(value)) require(previous.containsKey(name), ResponseMessage.Agent.MCP_HEADER_REENTER);
+        }
+        return protect(headers, previous);
     }
 
     /** 按能力类型验证配置，本地文档检索只接受服务端定义的只读工具参数。 */
@@ -112,7 +143,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                                             "plan_write",
                                             "plan_exit",
                                             "todo_write", "deliver_artifact",
-                                            "ask_human", "recall_history", "agent_memory_search")
+                                            "ask_human", "recall_history", "agent_memory_search", "view_image")
                                     .contains(c.code()),
                     ResponseMessage.Agent.TOOL_CODE_RESERVED);
         }
@@ -227,20 +258,24 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
             case MCP -> {
                 require(mcp != null, ResponseMessage.Agent.MCP_CONFIG_REQUIRED);
                 endpoint(mcp.url());
-                require(
-                        mcp.allowedTools() != null
-                                && !mcp.allowedTools().isEmpty()
-                                && !mcp.allowedTools().contains("*"),
-                        ResponseMessage.Agent.MCP_ALLOWED_TOOLS_REQUIRED);
-                mcp =
-                        new McpConfig(
-                                mcp.url(),
-                                protect(
-                                        mcp.headers(),
-                                        old == null || old.mcp() == null
-                                                ? null
-                                                : old.mcp().headers()),
-                                mcp.allowedTools());
+                var tools = mcp.allowedTools();
+                require(tools != null && !tools.isEmpty(), ResponseMessage.Agent.MCP_ALLOWED_TOOLS_REQUIRED);
+                var selected = new HashSet<String>();
+                for (String name : tools) {
+                    require(name != null && !name.isBlank() && !"*".equals(name) && selected.add(name),
+                            ResponseMessage.Agent.MCP_ALLOWED_TOOLS_REQUIRED);
+                }
+                McpConfig previous = null;
+                if (old != null) previous = old.mcp();
+                var headers = mcpHeaders(mcp.url(), mcp.headers(), previous);
+                var signatures = mcp.toolSignatures();
+                if (!signatures.isEmpty() || previous != null && !previous.toolSignatures().isEmpty()) {
+                    require(signatures.keySet().equals(selected), ResponseMessage.Agent.MCP_SIGNATURE_REQUIRED);
+                    for (String signature : signatures.values()) {
+                        require(signature != null && signature.matches("[a-f0-9]{64}"), ResponseMessage.Agent.MCP_SIGNATURE_REQUIRED);
+                    }
+                }
+                mcp = new McpConfig(mcp.url(), headers, tools, signatures);
                 skill = null;
                 tool = null;
                 sandbox = null;
@@ -284,6 +319,11 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     /** 保存前检查人工确认配置，实际工具名称在发布时核对。 */
     @Override
     public AgentView saveAgent(AgentSpec a) {
+        var limits = a.runLimits();
+        if (limits != null && limits.repeatWarn() != null && limits.repeatStop() != null
+                && limits.repeatWarn() > 0 && limits.repeatStop() > 0) {
+            require(limits.repeatWarn() < limits.repeatStop(), ResponseMessage.Agent.REPEAT_THRESHOLDS_INVALID);
+        }
         for (String name : a.confirmTools()) {
             require(!name.isBlank() && name.length() <= 256, ResponseMessage.Agent.CONFIRM_TOOLS_INVALID);
         }
@@ -350,7 +390,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 bind(capabilities, c.skill().toolIds(), CapabilityKind.TOOL);
         for (var capability : capabilities.values()) {
             if (capability.kind() == CapabilityKind.TOOL || capability.kind() == CapabilityKind.KNOWLEDGE) {
-                require(!Set.of("ask_human", "recall_history", "agent_memory_search").contains(capability.code()),
+                require(!Set.of("ask_human", "recall_history", "agent_memory_search", "view_image").contains(capability.code()),
                         ResponseMessage.Agent.TOOL_CODE_RESERVED);
             }
         }
@@ -375,12 +415,31 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
             validateTree(p, new HashSet<>(Set.of(a.code())), 1);
             children.add(p);
         }
-        validateConfirmations(a, capabilities.values(), children);
-        return new PublishedAgent("",0,a,model,List.copyOf(capabilities.values()),List.copyOf(children), List.of(), fallback(a, model));
+        validateConfirmations(a, capabilities.values(), children, model);
+        for (var capability : capabilities.values()) {
+            if (capability.kind() == CapabilityKind.MCP) {
+                McpToolDirectory.check(capability.code(), capability.mcp(), secrets);
+            }
+        }
+        var preview = new PublishedAgent("", 0, a, model, List.copyOf(capabilities.values()),
+                List.copyOf(children), List.of(), fallback(a, model));
+        if (a.runLimits() != null && a.runLimits().limitsCost()) requirePrices(preview);
+        return preview;
+    }
+
+    /** 根任务预算涵盖所有子智能体和兜底模型，发布时就应发现缺失单价。 */
+    private void requirePrices(PublishedAgent agent) {
+        require(agent.model().inputPricePerMillion() != null && agent.model().outputPricePerMillion() != null,
+                ResponseMessage.Agent.LIMIT_PRICE_REQUIRED);
+        if (agent.fallbackModel() != null) {
+            require(agent.fallbackModel().inputPricePerMillion() != null
+                    && agent.fallbackModel().outputPricePerMillion() != null, ResponseMessage.Agent.LIMIT_PRICE_REQUIRED);
+        }
+        for (var child : agent.children()) requirePrices(child);
     }
 
     /** 拒绝拼错或已解绑的确认规则，防止发布后实际执行绕过预期。 */
-    private void validateConfirmations(AgentSpec spec, Collection<Capability> capabilities, List<PublishedAgent> children) {
+    private void validateConfirmations(AgentSpec spec, Collection<Capability> capabilities, List<PublishedAgent> children, ModelConfig model) {
         if (spec.confirmTools().isEmpty()) return;
         Set<String> names = new HashSet<>(Set.of("*"));
         for (var capability : capabilities) {
@@ -395,6 +454,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         if (spec.sandboxEnabled()) {
             names.addAll(List.of("execute", "read_file", "write_file", "edit_file", "list_files", "glob_files", "grep_files",
                     "deliver_artifact"));
+            if (model.visionEnabled()) names.add("view_image");
         }
         require(names.containsAll(spec.confirmTools()), ResponseMessage.Agent.CONFIRM_TOOLS_INVALID);
     }
@@ -507,6 +567,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         return out;
     }
 
+    /** 只隐藏密钥并保留可公开的模型能力。 */
     private ModelConfig mask(ModelConfig m) {
         return new ModelConfig(
                 m.id(),
@@ -518,12 +579,17 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 m.model(),
                 m.contextWindow(),
                 m.enabled(),
-                m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion());
+                m.generation(), m.inputPricePerMillion(), m.outputPricePerMillion(), m.visionEnabled());
     }
 
+    /** 隐藏工具认证参数，保留可公开的 MCP 签名用于编辑。 */
     private Capability mask(Capability c) {
         ToolConfig t = c.tool();
         McpConfig m = c.mcp();
+        McpConfig maskedMcp = null;
+        if (m != null) {
+            maskedMcp = new McpConfig(m.url(), mask(m.headers()), m.allowedTools(), m.toolSignatures());
+        }
         return new Capability(
                 c.id(),
                 c.kind(),
@@ -543,7 +609,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                                 t.script(),
                                 t.projectApi(),
                                 t.permissionCode()),
-                m == null ? null : new McpConfig(m.url(), mask(m.headers()), m.allowedTools()),
+                maskedMcp,
                 c.sandbox());
     }
 
@@ -581,6 +647,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 a.childAgentIds(),
                 env,
                 a.askHumanEnabled(),
-                a.confirmTools());
+                a.confirmTools(),
+                a.runLimits());
     }
 }

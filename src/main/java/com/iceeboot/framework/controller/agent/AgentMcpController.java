@@ -7,6 +7,8 @@ import com.iceeboot.common.enums.ResultCodeEnum;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.common.utils.TokenUtils;
 import com.iceeboot.framework.dto.create.agent.AgentMcpDTO;
+import com.iceeboot.framework.dto.create.agent.AgentMcpDiscoverDTO;
+import com.iceeboot.framework.vo.agent.AgentMcpToolVO;
 import com.iceeboot.framework.dto.update.agent.AgentMcpUpdateDTO;
 import com.iceeboot.framework.service.agent.IAgentMcpService;
 import com.iceeboot.framework.service.system.ISysUserService;
@@ -53,6 +55,15 @@ public class AgentMcpController {
     public R<AgentMcpVO> getResourceById(@PathVariable long id) {
         admin();
         return R.ok(service.getResourceById(id));
+    }
+
+    /** 仅超级管理员可以测试连接，测试不授予任何工具权限。 */
+    @Operation(summary = "测试 MCP 连接并发现工具")
+    @PostMapping("/discover")
+    @RequirePermission(dynamic = true)
+    public R<List<AgentMcpToolVO>> discover(@Valid @RequestBody AgentMcpDiscoverDTO request) {
+        admin();
+        return R.ok(service.discover(request));
     }
 
     @Operation(summary = "新增MCP服务")

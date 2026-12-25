@@ -14,6 +14,8 @@ public interface IAgentConversationService {
     boolean renew(AgentSessionDO session, String run);
 
     void begin(AgentSessionDO session, String run, String input);
+    /** 恢复原消息并重新取得租约，不插入重复的用户输入。 */
+    void resume(AgentSessionDO session, String run);
     Turn prepareMemory(PublishedAgent release, String user);
     void finishWithMemory(AgentSessionDO session, String run, String output,
                           Turn turn);

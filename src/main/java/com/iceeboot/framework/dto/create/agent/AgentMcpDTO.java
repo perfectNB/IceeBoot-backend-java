@@ -41,4 +41,7 @@ public class AgentMcpDTO {
 
     @Schema(description = "MCP 工具白名单")
     private List<String> allowedTools;
+
+    @Schema(description = "已勾选工具名与参数结构指纹")
+    private Map<String, String> toolSignatures;
 }

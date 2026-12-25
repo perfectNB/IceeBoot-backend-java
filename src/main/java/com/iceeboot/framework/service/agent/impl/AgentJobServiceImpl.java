@@ -77,7 +77,7 @@ public class AgentJobServiceImpl implements IAgentJobService {
                     events = List.of();
                     if (cursor < job.lastSequence()) events = jobs.read(id, cursor);
                     if (events.isEmpty()) {
-                        if (!"RUNNING".equals(job.status()) && !"QUEUED".equals(job.status())) {
+                        if (!"RUNNING".equals(job.status()) && !"QUEUED".equals(job.status()) && !"WAITING_HUMAN".equals(job.status())) {
                             if (cursor == 0 || cursor < job.lastSequence()) sink.next(terminal(code, job));
                             sink.complete();
                             return;
@@ -86,6 +86,7 @@ public class AgentJobServiceImpl implements IAgentJobService {
                         if (now - heartbeat >= 10000) {
                             String title = "执行中";
                             if ("QUEUED".equals(job.status())) title = "排队中";
+                            if ("WAITING_HUMAN".equals(job.status())) title = "等待用户答复";
                             sink.next(new AgentProgress(0, AgentProgressType.HEARTBEAT, id, id, "", code,
                                     title, "", "", "", job.status(), now));
                             heartbeat = now;
@@ -132,7 +133,7 @@ public class AgentJobServiceImpl implements IAgentJobService {
     @Override
     public AgentJobVO cancel(String code, String id, Caller caller) {
         var job = status(code, id, caller);
-        if ("QUEUED".equals(job.status()) || "RUNNING".equals(job.status())) {
+        if ("QUEUED".equals(job.status()) || "RUNNING".equals(job.status()) || "WAITING_HUMAN".equals(job.status())) {
             jobs.cancel(id);
             notifier.publish(id, List.of());
             try {

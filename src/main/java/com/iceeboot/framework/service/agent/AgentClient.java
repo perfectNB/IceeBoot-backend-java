@@ -9,6 +9,7 @@ import com.iceeboot.framework.enums.agent.AgentProgressType;
 import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.impl.AgentJobStorage;
 import com.iceeboot.framework.service.agent.security.AgentJobAccess;
+import com.iceeboot.framework.vo.agent.AgentFileVO;
 import com.iceeboot.framework.vo.agent.AgentJobVO;
 import com.iceeboot.framework.vo.agent.AgentInteractionVO;
 import jakarta.validation.Validator;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
+import java.util.List;
 import java.util.UUID;
 
 /** 业务端统一入口，全程使用登录请求身份和按编码配置的权限。
@@ -32,6 +34,12 @@ public class AgentClient {
     private final ObjectMapper json;
     private final Validator validator;
     private final IAgentInteractionService interactions;
+    private final IAgentFileService files;
+
+    /** 上传到本人会话，首次可使用业务方生成的唯一会话编号。 */
+    public AgentFileVO upload(String code, String sessionId, String name, byte[] bytes) {
+        return files.uploadForCode(code, access.current(code), sessionId, name, bytes);
+    }
 
     /** 单轮直接调用。 */
     public String chat(String code, String message) {
@@ -40,7 +48,12 @@ public class AgentClient {
 
     /** 多轮调用返回可继续使用的会话编号。 */
     public InvokeResult chat(String code, String message, String sessionId) {
-        return execution.invoke(code, validated(message, sessionId), access.current(code));
+        return chat(code, message, sessionId, List.of());
+    }
+
+    /** 直接调用已发布智能体，附件按本会话内编号传递。 */
+    public InvokeResult chat(String code, String message, String sessionId, List<String> attachmentIds) {
+        return execution.invoke(code, validated(message, sessionId, attachmentIds), access.current(code));
     }
 
     /** 按目标类型解析已发布智能体的 JSON 输出，拒绝尾随文本和校验不通过的结果。 */
@@ -64,10 +77,15 @@ public class AgentClient {
 
     /** 业务重试时传入同一请求号。 */
     public AgentJobVO submit(String code, String message, String sessionId, String requestId) {
+        return submit(code, message, sessionId, requestId, List.of());
+    }
+
+    /** 提交含附件的后台任务，幂等校验包含文件编号及顺序。 */
+    public AgentJobVO submit(String code, String message, String sessionId, String requestId, List<String> attachmentIds) {
         if (requestId == null || !requestId.matches("[a-zA-Z0-9_-]{1,64}")) {
             throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
         }
-        return jobs.submit(code, requestId, validated(message, sessionId), access.current(code));
+        return jobs.submit(code, requestId, validated(message, sessionId, attachmentIds), access.current(code));
     }
 
     /** 返回排队进度、执行状态和终态结果。 */
@@ -104,7 +122,7 @@ public class AgentClient {
     public Flux<AgentProgress> events(String runId, long after) {
         String code = ownedCode(runId);
         return jobs.events(code, runId, after, access.current(code)).handle((event, sink) -> {
-            if ("WAITING_HUMAN".equals(event.status())) {
+            if (event.type() == AgentProgressType.PHASE && "WAITING_HUMAN".equals(event.status())) {
                 sink.next(new AgentProgress(event.sequence(), AgentProgressType.PHASE, runId, runId, "", code,
                         "等待用户答复", "", event.callId(), "", event.status(), event.timestamp()));
             } else if (visible(event)) sink.next(event);
@@ -125,14 +143,19 @@ public class AgentClient {
 
     /** 先绑定请求身份，重复订阅仍使用同一请求号，断开连接只释放读者。 */
     public Flux<String> stream(String code, String message, String sessionId) {
-        InvokeRequest request = validated(message, sessionId);
+        return stream(code, message, sessionId, List.of());
+    }
+
+    /** 附件流式调用复用后台任务的权限、版本与幂等检查。 */
+    public Flux<String> stream(String code, String message, String sessionId, List<String> attachmentIds) {
+        InvokeRequest request = validated(message, sessionId, attachmentIds);
         Caller caller = access.current(code);
         String requestId = UUID.randomUUID().toString();
         return Flux.defer(() -> {
             var job = jobs.submit(code, requestId, request, caller);
             // 纯文本流无法携带待办编号，提示业务改用 submit 和 events。
             return jobs.events(code, job.runId(), 0, caller).doOnNext(event -> {
-                if ("WAITING_HUMAN".equals(event.status())) {
+                if (event.type() == AgentProgressType.PHASE && "WAITING_HUMAN".equals(event.status())) {
                     jobs.cancel(code, job.runId(), caller);
                     throw new IceeBootException(409, ResponseMessage.Agent.HUMAN_REQUIRED);
                 }
@@ -154,8 +177,12 @@ public class AgentClient {
     }
 
     /** 与控制台共用输入限制。 */
-    private InvokeRequest validated(String message, String sessionId) {
-        var request = new InvokeRequest(message, sessionId);
+    private InvokeRequest validated(String message, String sessionId, List<String> attachmentIds) {
+        if (attachmentIds == null || attachmentIds.stream().anyMatch(id -> id == null || id.isBlank())
+                || (!attachmentIds.isEmpty() && (sessionId == null || sessionId.isBlank()))) {
+            throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
+        }
+        var request = new InvokeRequest(message, sessionId, List.copyOf(attachmentIds));
         if (!validator.validate(request).isEmpty()) throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
         return request;
     }

@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS t_agent_mcp (
     url VARCHAR(1000) NOT NULL,
     headers_json LONGTEXT,
     allowed_tools_json LONGTEXT NOT NULL,
+    tool_signatures_json LONGTEXT,
     create_by VARCHAR(64),
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_by VARCHAR(64),
@@ -140,6 +141,7 @@ CREATE TABLE IF NOT EXISTS t_agent_definition (
     plan_mode BOOLEAN NOT NULL DEFAULT FALSE,
     ask_human_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     confirm_tools_json TEXT,
+    run_limits_json TEXT,
     output_format VARCHAR(24) NOT NULL,
     output_schema_json LONGTEXT,
     generation_json LONGTEXT,
@@ -508,3 +510,5 @@ CREATE TABLE IF NOT EXISTS t_agent_interaction (
     KEY idx_agent_interaction_run(run_id,created_at),
     KEY idx_agent_interaction_expiry(status,expires_at)
 );
+
+ALTER TABLE t_agent_model ADD COLUMN vision_enabled BOOLEAN NOT NULL DEFAULT FALSE;

@@ -47,7 +47,7 @@ class AgentClientTest {
                 new InvokeResult("r", "{\"text\":\"\"}", 1, 1, true),
                 new InvokeResult("r", "{\"text\":\"完成\"}{}", 1, 1, true));
         try (var validators = Validation.buildDefaultValidatorFactory()) {
-            var client = new AgentClient(execution, jobs, storage, access, new ObjectMapper(), validators.getValidator(), null);
+            var client = new AgentClient(execution, jobs, storage, access, new ObjectMapper(), validators.getValidator(), null, null);
             assertThat(client.chat("chat", "测试", Answer.class).text()).isEqualTo("完成");
             assertThatThrownBy(() -> client.chat("chat", "测试", Answer.class)).hasMessage(ResponseMessage.Agent.JOB_OUTPUT_INVALID);
             assertThatThrownBy(() -> client.chat("chat", "测试", Answer.class)).hasMessage(ResponseMessage.Agent.JOB_OUTPUT_INVALID);
@@ -71,7 +71,7 @@ class AgentClientTest {
                     event(2, "child", AgentProgressType.TEXT_DELTA), event(3, "root", AgentProgressType.TOOL_FINISHED),
                     event(4, "root", AgentProgressType.REASONING_DELTA), event(5, "root", AgentProgressType.TEXT_DELTA),
                     event(6, "root", AgentProgressType.RUN_FINISHED)));
-            var client = new AgentClient(execution, jobs, storage, access, null, null, null);
+            var client = new AgentClient(execution, jobs, storage, access, null, null, null, null);
             assertThat(client.events("root", 1).collectList().block()).extracting(AgentProgress::sequence).containsExactly(5L, 6L);
             client.result("root");
             client.cancel("root");
@@ -95,7 +95,7 @@ class AgentClientTest {
             token.when(TokenUtils::getCurrentUserId).thenReturn(2L);
             var interactions = mock(IAgentInteractionService.class);
             var client = new AgentClient(execution, jobs, storage, access, new ObjectMapper(),
-                    validators.getValidator(), interactions);
+                    validators.getValidator(), interactions, null);
             assertThat(client.events("root", 0).blockFirst()).isEqualTo(new AgentProgress(1, AgentProgressType.PHASE,
                     "root", "root", "", "chat", "等待用户答复", "", "item", "", "WAITING_HUMAN", 1));
             client.interactions("root");

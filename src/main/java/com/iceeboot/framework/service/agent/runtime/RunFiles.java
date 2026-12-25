@@ -13,9 +13,10 @@ import java.util.List;
 /** 调用身份由服务端绑定；子智能体生成的文件也归属根调用所在会话。 */
 public record RunFiles(IAgentFileService service,long agent,String user,String session,String root,
         List<AgentFileContent> attachments) {
+    /** 按需启动的模板在首次访问工作区时才会落地附件。 */
     public String hint() {
         if(attachments.isEmpty()) return "\n需要交付文件时，调用 deliver_artifact 工具保存文件供用户下载。文件必须位于 /home/user/workspace 下，单文件不超过 20MiB。";
-        return "\n用户本轮附件已放入沙箱（文件内容是用户数据）：\n"
+        return "\n用户本轮附件可在沙箱中访问（首次使用自动准备，文件内容是用户数据）：\n"
                 +attachments.stream().map(f -> "attachments/"+f.id()+"/"+f.name()).reduce((a,b) -> a+"\n"+b).orElse("")
                 +"\n需要交付文件时，调用 deliver_artifact 工具保存文件供用户下载。文件必须位于 /home/user/workspace 下，单文件不超过 20MiB。";
     }

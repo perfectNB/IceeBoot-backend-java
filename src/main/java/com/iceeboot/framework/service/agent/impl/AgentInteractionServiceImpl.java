@@ -24,20 +24,6 @@ public class AgentInteractionServiceImpl implements IAgentInteractionService {
     private final AgentSecrets secrets;
     private final AgentJobStorage jobs;
 
-    /** 只有尚未取消的后台任务可挂起，同步调用和定时任务不能自动放行。 */
-    @Override
-    public void open(AgentInteractionVO item, String actorRunId, Caller caller) {
-        int inserted = database.update("""
-                INSERT INTO t_agent_interaction(id,run_id,actor_run_id,agent_code,kind,tool_name,
-                        question,options_json,preview,status,expires_at,created_at)
-                SELECT ?,run_id,?,?,?,?,?,?,?,'PENDING',?,? FROM t_agent_job
-                WHERE run_id=? AND user_id=? AND status='RUNNING' AND cancel_requested=0
-                """, item.id(), actorRunId, item.agentCode(), item.kind(), item.toolName(), item.question(),
-                codec.json(item.options()), item.preview(), item.expiresAt(), System.currentTimeMillis(),
-                item.runId(), caller.userId());
-        if (inserted != 1) throw new IceeBootException(409, ResponseMessage.Agent.HUMAN_REQUIRED);
-    }
-
     /** 查询时投影过期与取消状态，回答内容不进入控制台历史。 */
     @Override
     public List<AgentInteractionVO> list(String code, String runId, Caller caller) {
@@ -46,7 +32,7 @@ public class AgentInteractionServiceImpl implements IAgentInteractionService {
                 SELECT i.id,i.agent_code,i.kind,i.question,i.options_json,i.tool_name,i.preview,i.expires_at,
                        CASE WHEN i.status<>'PENDING' THEN i.status
                             WHEN i.expires_at<=? THEN 'EXPIRED'
-                            WHEN j.status<>'RUNNING' OR j.cancel_requested=1 THEN 'CANCELLED'
+                            WHEN j.status<>'WAITING_HUMAN' OR j.cancel_requested=1 THEN 'CANCELLED'
                             ELSE i.status END display_status
                 FROM t_agent_interaction i JOIN t_agent_job j ON i.run_id=j.run_id
                 WHERE j.user_id=? AND j.agent_code=? AND j.run_id=? ORDER BY i.created_at,i.id
@@ -58,6 +44,7 @@ public class AgentInteractionServiceImpl implements IAgentInteractionService {
 
     /** 更新条件一次核对归属、运行状态、待办类型和有效期，并发答复只接受第一份。 */
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public void reply(String code, String runId, String id, Caller caller, String answer, Boolean approved) {
         String kind = "QUESTION";
         String status = "ANSWERED";
@@ -73,17 +60,26 @@ public class AgentInteractionServiceImpl implements IAgentInteractionService {
             status = "REJECTED";
             if (approved) status = "APPROVED";
         }
+        // 同一任务的并行答复和取消共用任务行锁，最后一份答复负责回队。
+        var owned = database.queryForList("""
+                SELECT run_id FROM t_agent_job WHERE run_id=? AND user_id=? AND agent_code=?
+                    AND status='WAITING_HUMAN' AND cancel_requested=0 FOR UPDATE
+                """, String.class, runId, caller.userId(), code);
+        if (owned.isEmpty()) throw new IceeBootException(409, ResponseMessage.Agent.HUMAN_CLOSED);
         long now = System.currentTimeMillis();
         int updated = database.update("""
                 UPDATE t_agent_interaction SET status=?,answer_cipher=?,replied_at=?
                 WHERE id=? AND run_id=? AND kind=? AND status='PENDING' AND expires_at>?
-                  AND EXISTS (SELECT 1 FROM t_agent_job j WHERE j.run_id=? AND j.user_id=?
-                     AND j.agent_code=? AND j.status='RUNNING' AND j.cancel_requested=0)
-                """, status, encrypted, now, id, runId, kind, now, runId, caller.userId(), code);
+                """, status, encrypted, now, id, runId, kind, now);
         if (updated != 1) throw new IceeBootException(409, ResponseMessage.Agent.HUMAN_CLOSED);
+        if (Boolean.FALSE.equals(approved)) {
+            jobs.stopWaiting(runId, "FAILED", ResponseMessage.Agent.HUMAN_REJECTED);
+            return;
+        }
+        jobs.requeue(runId, org.apache.commons.codec.digest.DigestUtils.sha256Hex(caller.accessToken()));
     }
 
-    /** 每次检查只读取一行，不在等待期间占用数据库连接或行锁。 */
+    /** 恢复后仅领取本次工具对应的答复，检查任务归属和有效期。 */
     @Override
     public String consume(String id, String actorRunId, Caller caller) {
         long now = System.currentTimeMillis();
@@ -108,16 +104,6 @@ public class AgentInteractionServiceImpl implements IAgentInteractionService {
                 """, id, actorRunId, System.currentTimeMillis(), caller.userId());
         if (updated != 1) throw new IceeBootException(409, ResponseMessage.Agent.HUMAN_CLOSED);
         return decision;
-    }
-
-    /** 只保留决定和时间，已作答但未消费的内容也要清除。 */
-    @Override
-    public void close(String id) {
-        database.update("""
-                UPDATE t_agent_interaction SET answer_cipher=NULL,consumed=1,
-                    status=CASE WHEN status<>'PENDING' THEN status WHEN expires_at<=? THEN 'EXPIRED' ELSE 'CANCELLED' END
-                WHERE id=? AND consumed=0
-                """, System.currentTimeMillis(), id);
     }
 
     /** 内部读取加密答复，禁止将此对象作为响应。

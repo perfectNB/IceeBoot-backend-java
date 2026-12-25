@@ -58,7 +58,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
     /** 同步调用沿用即时编号。 */
     @Override
     public InvokeResult invoke(String code, InvokeRequest request, Caller caller) {
-        return invoke(code, request, caller, event -> {}, null);
+        return invoke(code, request, caller, event -> {}, null, null);
     }
 
     /** 传统流式接口继续随连接关闭而取消。 */
@@ -71,10 +71,18 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
     @Override
     public reactor.core.publisher.Flux<AgentProgress> background(
             String code, InvokeRequest request, Caller caller, String runId) {
+        return background(code, request, caller, runId, null);
+    }
+
+    /** 断点恢复沿用业务任务和事件游标，挂起信号在 SDK 完成会话落盘并释放资源后发出。 */
+    @Override
+    public reactor.core.publisher.Flux<AgentProgress> background(String code, InvokeRequest request,
+            Caller caller, String runId, RunContinuation continuation) {
         return reactor.core.publisher.Flux.defer(() -> {
             var root = new java.util.concurrent.atomic.AtomicReference<String>(runId);
             var finished = new java.util.concurrent.atomic.AtomicBoolean();
             var sequence = new java.util.concurrent.atomic.AtomicLong();
+            if (continuation != null) sequence.set(continuation.sequence);
             var cancellationSent = new java.util.concurrent.atomic.AtomicBoolean();
             Runnable disconnect = () -> {
                 if (!finished.get() && root.get() != null && cancellationSent.compareAndSet(false,true)) {
@@ -93,8 +101,18 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                         sequence.set(event.sequence());
                         sink.next(event);
                         if (sink.isCancelled()) disconnect.run();
-                    }, runId);
+                    }, runId, continuation);
                     finished.set(true);
+                    if (continuation != null && !continuation.pending.isEmpty()) {
+                        var item = continuation.pending.getFirst().item();
+                        var waiting = new AgentProgress(sequence.incrementAndGet(), AgentProgressType.PHASE,
+                                runId, runId, "", code, "等待用户答复", item.question(), item.id(), item.toolName(),
+                                "WAITING_HUMAN", System.currentTimeMillis());
+                        conversations.recordProgress(waiting);
+                        sink.next(waiting);
+                        sink.complete();
+                        return;
+                    }
                     AgentProgress done = new AgentProgress(sequence.incrementAndGet(), AgentProgressType.RUN_FINISHED,
                             result.runId(), result.runId(), "", code, "回答已完成", result.output(), "", "", "SUCCEEDED", System.currentTimeMillis());
                     conversations.recordProgress(done);
@@ -107,7 +125,8 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                             : message.equals(ResponseMessage.Agent.EXECUTION_TIMED_OUT) ? "TIMED_OUT" : "FAILED";
                     AgentProgress failure = new AgentProgress(sequence.incrementAndGet(), AgentProgressType.ERROR,
                             root.get(), root.get(), "", code, status.equals("CANCELLED") ? "执行已停止" : "本轮未完成", message, "", "", status, System.currentTimeMillis());
-                    if (root.get() != null && failure.sequence() > 1) {
+                    if (root.get() != null && failure.sequence() > 1
+                            && !ResponseMessage.Agent.EXECUTION_CAPACITY_EXCEEDED.equals(message)) {
                         try { conversations.recordProgress(failure); }
                         catch (RuntimeException recordingFailure) {
                             com.iceeboot.framework.service.agent.support.AgentDiagnostics.failure(root.get(), "PROGRESS", "", recordingFailure);
@@ -121,12 +140,14 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                     reactor.core.publisher.Flux.interval(Duration.ofSeconds(10)).map(tick ->
                             new AgentProgress(0, AgentProgressType.HEARTBEAT, root.get(), root.get(), "", code,
                                     "执行中", "", "", "", "RUNNING", System.currentTimeMillis())))
-                    .takeUntil(event -> event.type() == AgentProgressType.RUN_FINISHED || event.type() == AgentProgressType.ERROR);
+                    .takeUntil(event -> event.type() == AgentProgressType.RUN_FINISHED
+                            || event.type() == AgentProgressType.ERROR || "WAITING_HUMAN".equals(event.status()));
         });
     }
 
     /** 每轮独立构造身份、工具权限和执行账本。 */
-    private InvokeResult invoke(String code, InvokeRequest request, Caller caller, java.util.function.Consumer<AgentProgress> listener, String runId) {
+    private InvokeResult invoke(String code, InvokeRequest request, Caller caller, java.util.function.Consumer<AgentProgress> listener,
+            String runId, RunContinuation continuation) {
         control.acquire(caller.userId(), code);
         List<AutoCloseable> resources = new CopyOnWriteArrayList<>();
         RunRecorder recorder = null;
@@ -156,8 +177,16 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                             budget,
                             () -> quota.acquire(caller.userId()));
 
-            if (runId != null) {
-                recorder.enableInteractions(System.currentTimeMillis() + properties.getExecutionTimeoutSeconds() * 1000L);
+            boolean resuming = continuation != null && continuation.resuming();
+            long executionMillis = properties.getExecutionTimeoutSeconds() * 1000L;
+            if (continuation != null) {
+                if (resuming) {
+                    if (!p.releaseId().equals(continuation.releaseId)) throw new IceeBootException(ResponseMessage.Agent.RUN_INTERRUPTED);
+                    executionMillis = Math.min(executionMillis, continuation.remainingMillis);
+                }
+                continuation.releaseId = p.releaseId();
+                recorder.continueJob(continuation);
+                recorder.enableInteractions(properties.getInteractionTimeoutSeconds() * 1000L);
             }
             recorder.limitModels(control);
             recorder.observeProgress(event -> {
@@ -171,9 +200,16 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                         ResultCodeEnum.ERROR.getCode(),
                         ResponseMessage.Agent.EXECUTION_SESSION_BUSY);
             turnId = recorder.id;
-            conversations.begin(conversation,turnId,request.input());
+            List<Msg> input;
+            if (resuming) {
+                conversations.resume(conversation, turnId);
+                input = List.of();
+            } else {
+                conversations.begin(conversation, turnId, request.input());
+                input = List.of(new UserMessage(request.input()));
+                if (continuation != null) continuation.questionId = input.getFirst().getId();
+            }
             turnStarted = true;
-            List<Msg> input = List.of(new UserMessage(request.input()));
             recorder.start(input);
             var heldSession = conversation;
             String owner = recorder.id;
@@ -184,12 +220,12 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
             if (caller.accessToken() != null && !request.input().startsWith(AgentRecoveryServiceImpl.RECOVERY_PREFIX)) {
                 memory = conversations.prepareMemory(p, caller.userId());
             }
-            recorder.useMemory(memory.context(), input.get(0).getId());
+            if (continuation == null) recorder.useMemory(memory.context(), input.getFirst().getId());
+            else recorder.useMemory(memory.context(), continuation.questionId);
             registration.check();
             recorder.beginStage("ENVIRONMENT", "首次模型调用前准备（含上下文恢复）");
             recorder.beginStage("ATTACHMENTS_LOAD", "读取本轮附件");
-            if(request.attachmentIds()!=null && !request.attachmentIds().isEmpty() && !p.agent().sandboxEnabled())
-                throw new IceeBootException(ResponseMessage.Agent.FILE_REQUIRES_SANDBOX);
+            // 按会话发布版区分直接模型输入与沙箱文件，禁止仅凭前端传入的附件编号访问其他会话。
             List<AgentFileContent> attached=files.bind(p.agent().id(),caller.userId(),session,turnId,request.attachmentIds());
             recorder.files(new RunFiles(files,p.agent().id(),caller.userId(),session,turnId,attached));
             recorder.endStage("ATTACHMENTS_LOAD", "SUCCEEDED");
@@ -202,7 +238,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                     RuntimeContext.builder()
                             .userId(caller.userId())
                             .sessionId(session)
-                            .runId(recorder.id)
+                            .runId(recorder.executionId())
                             .build();
             AgentSessionLease lease = new AgentSessionLease(agent, context);
             recorder.trackSession(lease);
@@ -219,11 +255,15 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                                                     context)
                                             : agent.call(input, context));
             registration.bind(prepared::interrupt);
-            Msg response =
-                    prepared.stream()
-                            .last()
-                            .block(Duration.ofSeconds(properties.getExecutionTimeoutSeconds()));
+            long started = System.nanoTime();
+            Msg response = prepared.stream().last().block(Duration.ofMillis(executionMillis));
             registration.check();
+            if (continuation != null && !continuation.pending.isEmpty()) {
+                if (!recorder.suspended()) throw new IceeBootException(ResponseMessage.Agent.RUN_INTERRUPTED);
+                continuation.budget = recorder.budgetState();
+                continuation.remainingMillis = Math.max(1, executionMillis - (System.nanoTime() - started) / 1_000_000);
+                return new InvokeResult(recorder.rootId, session, "", 0, 0, null, false);
+            }
             RunDetail detail = store.runDetail(recorder.rootId);
             conversations.finishWithMemory(conversation, turnId, RunRecorder.text(response), memory);
             return new InvokeResult(
