@@ -69,6 +69,14 @@ public class AgentDefinitionDO extends IceeBootDO {
     @TableField(value = "plan_mode", updateStrategy = FieldStrategy.ALWAYS)
     private Boolean planMode;
 
+    @Schema(description = "允许主动提问")
+    @TableField("ask_human_enabled")
+    private Boolean askHumanEnabled;
+
+    @Schema(description = "需人工确认的工具名称")
+    @TableField("confirm_tools_json")
+    private String confirmToolsJson;
+
     @Schema(description = "输出格式")
     @TableField(value = "output_format", updateStrategy = FieldStrategy.ALWAYS)
     private String outputFormat;

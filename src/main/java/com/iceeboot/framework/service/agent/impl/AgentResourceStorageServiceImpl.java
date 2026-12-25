@@ -215,6 +215,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
             case KNOWLEDGE -> {
                 AgentKnowledgeDO row = new AgentKnowledgeDO();
                 row.setId(id);
+                row.setSourceKind(c.tool().kind().name());
                 row.setCode(c.code());
                 row.setName(c.name());
                 row.setDescription(c.description());
@@ -237,6 +238,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 ResponseMessage.Agent.RESOURCE_DETAIL_SAVE_FAILED);
     }
 
+    /** 删除能力时同步清理所属数据，确保旧版本无法再读取已删除文档。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteCapability(long id) {
@@ -247,7 +249,10 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
             case TOOL -> tools.deleteById(id);
             case MCP -> mcps.deleteById(id);
             case SANDBOX -> sandboxes.deleteById(id);
-            case KNOWLEDGE -> knowledge.deleteById(id);
+            case KNOWLEDGE -> {
+                knowledge.deleteById(id);
+                knowledge.deleteDocuments(id);
+            }
         }
         capabilities.deleteById(id);
     }
@@ -324,6 +329,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                         r.isLazyStart(), r.getMaxLifetimeSeconds()));
     }
 
+    /** 从持久化类型还原本地文档检索或外部 HTTP 连接。 */
     private Capability knowledge(AgentKnowledgeDO r) {
         return new Capability(
                 r.getId(),
@@ -334,7 +340,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 Boolean.TRUE.equals(r.getEnabled()),
                 null,
                 new ToolConfig(
-                        ToolKind.HTTP,
+                        ToolKind.valueOf(r.getSourceKind()),
                         r.getUrl(),
                         r.getMethod(),
                         codec.map(r.getHeadersJson(), String.class),

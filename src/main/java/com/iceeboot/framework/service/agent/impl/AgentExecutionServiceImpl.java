@@ -156,6 +156,9 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                             budget,
                             () -> quota.acquire(caller.userId()));
 
+            if (runId != null) {
+                recorder.enableInteractions(System.currentTimeMillis() + properties.getExecutionTimeoutSeconds() * 1000L);
+            }
             recorder.limitModels(control);
             recorder.observeProgress(event -> {
                 if (event.type() != AgentProgressType.TEXT_DELTA && event.type() != AgentProgressType.REASONING_DELTA) conversations.recordProgress(event);

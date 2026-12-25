@@ -7,6 +7,34 @@ import java.util.List;
 /** 按会话归属访问消息与 SDK 原子状态。 */
 @Mapper
 public interface AgentConversationMapper {
+    /** 首轮和仅有失败记录的会话不向模型声明历史工具。 */
+    @Select("""
+            SELECT 1 FROM t_agent_message
+            WHERE agent_id=#{agent} AND user_id=#{user} AND session_id=#{session}
+              AND role='assistant' AND status='SUCCEEDED' LIMIT 1
+            """)
+    Integer completedTurn(@Param("agent") long agent, @Param("user") String user, @Param("session") String session);
+
+    /** 只搜索同一会话已成功提交的双方原文。LOCATE 把百分号和下划线当普通字符处理。 */
+    @Select("""
+            <script>
+            SELECT m.id,m.run_id,m.role,m.content FROM t_agent_message m
+            WHERE m.agent_id=#{agent} AND m.user_id=#{user} AND m.session_id=#{session}
+              AND m.id &lt;= #{before} AND m.status='SUCCEEDED' AND m.role IN ('user','assistant')
+              AND EXISTS (SELECT 1 FROM t_agent_message reply
+                          WHERE reply.run_id=m.run_id AND reply.role='assistant' AND reply.status='SUCCEEDED'
+                            AND reply.user_id=m.user_id AND reply.agent_id=m.agent_id AND reply.session_id=m.session_id)
+            <if test="messageId != null">AND m.id=#{messageId}</if>
+            <foreach collection="terms" item="term">
+              AND LOCATE(LOWER(#{term}), LOWER(m.content)) &gt; 0
+            </foreach>
+            ORDER BY m.id DESC LIMIT #{limit}
+            </script>
+            """)
+    List<AgentMessageDO> recall(@Param("agent") long agent, @Param("user") String user,
+            @Param("session") String session, @Param("before") long before, @Param("messageId") Long messageId,
+            @Param("terms") List<String> terms, @Param("limit") int limit);
+
     /** 旧执行不能续租已过期或已易主的会话。 */
     @Update("""
             UPDATE t_agent_session SET lease_until=#{until}

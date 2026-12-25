@@ -10,6 +10,7 @@ import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.impl.AgentJobStorage;
 import com.iceeboot.framework.service.agent.security.AgentJobAccess;
 import com.iceeboot.framework.vo.agent.AgentJobVO;
+import com.iceeboot.framework.vo.agent.AgentInteractionVO;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,7 @@ public class AgentClient {
     private final AgentJobAccess access;
     private final ObjectMapper json;
     private final Validator validator;
+    private final IAgentInteractionService interactions;
 
     /** 单轮直接调用。 */
     public String chat(String code, String message) {
@@ -74,16 +76,39 @@ public class AgentClient {
         return jobs.status(code, runId, access.current(code));
     }
 
+    /** 仅查看当前用户拥有且仍有调用权限的任务的交互记录。 */
+    public java.util.List<AgentInteractionVO> interactions(String runId) {
+        String code = ownedCode(runId);
+        return interactions.list(code, runId, access.current(code));
+    }
+
+    /** 补充模型所需的信息，不授予工具执行权。 */
+    public void answer(String runId, String interactionId, String answer) {
+        String code = ownedCode(runId);
+        interactions.reply(code, runId, interactionId, access.current(code), answer, null);
+    }
+
+    /** 授权或拒绝指定的一次工具调用。 */
+    public void confirm(String runId, String interactionId, boolean approved) {
+        String code = ownedCode(runId);
+        interactions.reply(code, runId, interactionId, access.current(code), null, approved);
+    }
+
     /** 业务用户只能取消自己有权调用的任务。 */
     public AgentJobVO cancel(String runId) {
         String code = ownedCode(runId);
         return jobs.cancel(code, runId, access.current(code));
     }
 
-    /** 仅转发正文和终态，屏蔽子任务、工具、推理过程及诊断信息。 */
+    /** 仅转发正文、终态和待办通知，业务端按任务号获取自己可答复的内容。 */
     public Flux<AgentProgress> events(String runId, long after) {
         String code = ownedCode(runId);
-        return jobs.events(code, runId, after, access.current(code)).filter(this::visible);
+        return jobs.events(code, runId, after, access.current(code)).handle((event, sink) -> {
+            if ("WAITING_HUMAN".equals(event.status())) {
+                sink.next(new AgentProgress(event.sequence(), AgentProgressType.PHASE, runId, runId, "", code,
+                        "等待用户答复", "", event.callId(), "", event.status(), event.timestamp()));
+            } else if (visible(event)) sink.next(event);
+        });
     }
 
     /** 按登录用户反查真实编码，禁止根据前端提供的编码判断归属。 */
@@ -105,7 +130,13 @@ public class AgentClient {
         String requestId = UUID.randomUUID().toString();
         return Flux.defer(() -> {
             var job = jobs.submit(code, requestId, request, caller);
-            return jobs.events(code, job.runId(), 0, caller);
+            // 纯文本流无法携带待办编号，提示业务改用 submit 和 events。
+            return jobs.events(code, job.runId(), 0, caller).doOnNext(event -> {
+                if ("WAITING_HUMAN".equals(event.status())) {
+                    jobs.cancel(code, job.runId(), caller);
+                    throw new IceeBootException(409, ResponseMessage.Agent.HUMAN_REQUIRED);
+                }
+            });
         }).subscribeOn(Schedulers.boundedElastic()).filter(this::visible).handle((event, sink) -> {
             if (event.type() == AgentProgressType.ERROR) {
                 sink.error(new IceeBootException(ResponseMessage.Agent.EXECUTION_FAILED));

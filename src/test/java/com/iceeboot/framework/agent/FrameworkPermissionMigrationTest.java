@@ -68,10 +68,10 @@ class FrameworkPermissionMigrationTest {
         List<Map<String, Object>> before = rbacSnapshot(jdbc);
         migrations.migratePermissions();
         assertSameSnapshot(before, rbacSnapshot(jdbc));
-        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_agent_schema_history")).isEqualTo(41);
+        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_agent_schema_history")).isEqualTo(44);
 
         List<Endpoint> expected = catalog();
-        assertThat(expected).hasSize(283);
+        assertThat(expected).hasSize(292);
         assertThat(expected.stream().map(Endpoint::key)).doesNotHaveDuplicates();
         assertThat(expected.stream().map(Endpoint::code)).doesNotHaveDuplicates();
         assertThat(dynamicControllerEndpoints()).containsExactlyInAnyOrderElementsOf(
@@ -100,6 +100,7 @@ class FrameworkPermissionMigrationTest {
                         + " AND code NOT LIKE '%:api'")).isZero();
     }
 
+    /** 按版本顺序重复执行基础权限与后续菜单升级，不得重复授权。 */
     @Test
     void repeatingUpgradeSqlPreservesPermissionRowsAndRoleGrants() throws Exception {
         var source = source();
@@ -115,6 +116,8 @@ class FrameworkPermissionMigrationTest {
                         new ClassPathResource("db/agent/V005__framework_permissions.sql"));
                 ScriptUtils.executeSqlScript(connection,
                         new ClassPathResource("db/agent/V034__personal_approval_menus.sql"));
+                ScriptUtils.executeSqlScript(connection,
+                        new ClassPathResource("db/agent/V044__agent_interaction_permissions.sql"));
             }
         }
         assertSameSnapshot(before, rbacSnapshot(jdbc));

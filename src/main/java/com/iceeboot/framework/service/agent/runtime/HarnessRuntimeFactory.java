@@ -7,6 +7,8 @@ import com.iceeboot.config.agent.AgentProperties;
 import com.iceeboot.framework.enums.agent.*;
 import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.IAgentPersistenceService;
+import com.iceeboot.framework.service.agent.IAgentKnowledgeDocumentService;
+import com.iceeboot.framework.service.agent.IAgentInteractionService;
 import com.iceeboot.framework.service.agent.security.AgentSecrets;
 import com.iceeboot.framework.service.system.ISysUserService;
 
@@ -34,6 +36,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class HarnessRuntimeFactory {
     private SessionSandboxPool sandboxes;
+    private AgentRecallTools recallTools;
+    private IAgentKnowledgeDocumentService knowledgeDocuments;
+    private IAgentInteractionService interactions;
+
+    /** 由容器绑定检索和人工协作入口，独立构造时保持历史运行时兼容。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureCapabilities(AgentRecallTools recallTools, IAgentKnowledgeDocumentService knowledgeDocuments,
+            IAgentInteractionService interactions) {
+        this.recallTools = recallTools;
+        this.knowledgeDocuments = knowledgeDocuments;
+        this.interactions = interactions;
+    }
 
     /** 由容器注入共享登记服务，独立构造的运行时只按轮释放。 */
     @org.springframework.beans.factory.annotation.Autowired
@@ -109,6 +123,10 @@ public class HarnessRuntimeFactory {
         Toolkit toolkit = new Toolkit();
         // 显式工具与已绑定 Skill 的关联工具均来自同一个不可变能力白名单。
         for (var c : p.capabilities()) {
+            if (c.kind() == CapabilityKind.KNOWLEDGE && c.tool().kind() == ToolKind.LOCAL) {
+                toolkit.registerAgentTool(new KnowledgeSearchTool(c, knowledgeDocuments));
+                continue;
+            }
             if (c.kind() == CapabilityKind.TOOL || c.kind() == CapabilityKind.KNOWLEDGE)
                 toolkit.registerAgentTool(
                         new ConfiguredTool(
@@ -203,6 +221,17 @@ public class HarnessRuntimeFactory {
                                                         .doOnError(childRun::fail);
                                             })));
         }
+        boolean canAsk = p.agent().askHumanEnabled() && recorder.interactionDeadline() > 0 && interactions != null;
+        if (canAsk || !p.agent().confirmTools().isEmpty()) {
+            var gate = new HumanInteractionGate(interactions, p, caller, recorder,
+                    recorder.interactionDeadline(), Set.copyOf(toolkit.getToolNames()));
+            if (canAsk) toolkit.registerAgentTool(gate);
+            recorder.requireConfirmation(gate);
+        }
+        // 先装配旧发布版的显式工具，再添加不冲突的只读召回工具。
+        if (recorder.id.equals(recorder.rootId) && recallTools != null) {
+            recallTools.register(toolkit, p, caller, session, recorder);
+        }
         var permissions = PermissionContextState.builder().mode(PermissionMode.DONT_ASK);
         Set<String> allowed = new LinkedHashSet<>(toolkit.getToolNames());
         allowed.addAll(
@@ -229,6 +258,7 @@ public class HarnessRuntimeFactory {
                     name,
                     new PermissionRule(name, "", PermissionBehavior.ALLOW, "published_binding"));
         String prompt = p.agent().prompt();
+        if (canAsk) prompt += "\n仅在必须由用户补充信息或作出业务选择时调用 ask_human，不能虚构答复或索取凭据。";
         if(p.agent().sandboxEnabled() && recorder.files()!=null) prompt += recorder.files().hint();
         if (p.agent().outputFormat() == OutputFormat.JSON_SCHEMA)
             prompt += "\n最终结果必须是符合以下 JSON Schema 的纯 JSON：\n" + store.json(p.agent().outputSchema());

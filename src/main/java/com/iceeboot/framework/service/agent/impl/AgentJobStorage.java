@@ -233,6 +233,15 @@ public class AgentJobStorage {
                 UPDATE t_agent_job SET status='INTERRUPTED',last_sequence=last_sequence+1 WHERE status='RUNNING'
                 AND updated_at<TIMESTAMPADD(SECOND,-90,CURRENT_TIMESTAMP)
                 """);
+        // 节点意外退出时关闭失联待办，清除短暂存放的加密回答。
+        long now = System.currentTimeMillis();
+        database.update("""
+                UPDATE t_agent_interaction SET consumed=1,answer_cipher=NULL,
+                    status=CASE WHEN status<>'PENDING' THEN status WHEN expires_at<=? THEN 'EXPIRED' ELSE 'CANCELLED' END
+                WHERE consumed=0 AND (expires_at<=? OR run_id IN (
+                    SELECT run_id FROM t_agent_job WHERE status<>'RUNNING' OR cancel_requested=1))
+                """, now, now);
+        database.update("DELETE FROM t_agent_interaction WHERE consumed=1 AND expires_at<?", now - 86400000L);
         database.update("""
                 DELETE FROM t_agent_job_chunk WHERE run_id IN
                 (SELECT run_id FROM t_agent_job WHERE status<>'RUNNING' AND updated_at<TIMESTAMPADD(DAY,-1,CURRENT_TIMESTAMP))

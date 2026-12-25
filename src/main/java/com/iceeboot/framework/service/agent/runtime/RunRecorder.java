@@ -37,6 +37,23 @@ public final class RunRecorder implements MiddlewareBase {
     private AgentSessionLease sessionLease;
     private AgentRunControl limits;
     private ContextFeedback feedback;
+    private long interactionDeadline;
+    private HumanInteractionGate interactionGate;
+
+    /** 仅后台运行有可追踪的答复通道，嵌套智能体共享根任务截止时间。 */
+    public void enableInteractions(long deadline) {
+        this.interactionDeadline = deadline;
+    }
+
+    /** 返回本轮交互截止时间，零表示没有人工答复通道。 */
+    long interactionDeadline() {
+        return interactionDeadline;
+    }
+
+    /** 绑定本智能体已发布版本的执行前确认策略。 */
+    void requireConfirmation(HumanInteractionGate gate) {
+        this.interactionGate = gate;
+    }
 
     /** 使用本节点的模型估算反馈，不跨连接共享明文。 */
     void feedback(ContextFeedback feedback) {
@@ -47,6 +64,7 @@ public final class RunRecorder implements MiddlewareBase {
     public void limitModels(AgentRunControl control) {
         limits = control;
     }
+    final RecallResults recallResults = new RecallResults();
     private String profileContext = "";
     private String questionId;
 
@@ -118,18 +136,25 @@ public final class RunRecorder implements MiddlewareBase {
         }
     }
 
+    /** 先等用户授权完成，再开始计算工具耗时并把原始参数交给 SDK。 */
     @Override
     public Flux<AgentEvent> onActing(Agent agent, RuntimeContext context, ActingInput input,
             Function<ActingInput, Flux<AgentEvent>> next) {
-        return Flux.defer(() -> {
+        Mono<Void> approval = Mono.empty();
+        if (interactionGate != null) approval = interactionGate.confirm(input.toolCalls());
+        return approval.thenMany(Flux.defer(() -> {
             for (ToolUseBlock call : input.toolCalls()) {
                 stages.put("tool:" + call.getId(),new Stage("工具 · " + call.getName(),System.nanoTime()));
-                String title = call.getName().equals("load_skill_through_path") ? "加载技能" : call.getName().startsWith("agent_") ? "委派子智能体" : "调用工具";
+                String title = "调用工具";
+                if (call.getName().equals("load_skill_through_path")) title = "加载技能";
+                else if (call.getName().equals("agent_memory_search")) title = "检索长期记忆";
+                else if (call.getName().equals("recall_history")) title = "召回会话原文";
+                else if (call.getName().startsWith("agent_")) title = "委派子智能体";
                 progress(AgentProgressType.TOOL_STARTED, title + " · " + call.getName(),
                         com.iceeboot.framework.service.agent.support.AgentProgressPreview.input(call.getInput()), call.getId(), call.getName(), "RUNNING");
             }
             return next.apply(input);
-        });
+        }));
     }
 
     private void publish(AgentEvent event) {
@@ -166,6 +191,7 @@ public final class RunRecorder implements MiddlewareBase {
         } else if (event instanceof ToolResultEndEvent result) {
             endStage("tool:" + result.getToolCallId(),result.getState().name());
             var output = toolOutputs.remove(result.getToolCallId());
+            if ("ask_human".equals(result.getToolCallName())) output = new StringBuilder("用户答复已处理");
             progress(AgentProgressType.TOOL_FINISHED, (result.getState().name().equals("DENIED") ? "工具被拒绝 · " : result.getState().name().equals("ERROR") ? "工具执行失败 · " : "工具返回 · ") + result.getToolCallName(),
                     com.iceeboot.framework.service.agent.support.AgentProgressPreview.text(output == null ? "" : output.toString()),
                     result.getToolCallId(), result.getToolCallName(), result.getState().name());
@@ -254,6 +280,7 @@ public final class RunRecorder implements MiddlewareBase {
     public RunRecorder child(PublishedAgent child, Caller childCaller) {
         RunRecorder result = new RunRecorder(rootId, id, child, childCaller, store, modelBudget, acquireQuota, traceId);
         result.limits = limits;
+        result.interactionDeadline = interactionDeadline;
         result.progress = progress;
         result.files = files;
         result.sequence = sequence;
@@ -375,9 +402,11 @@ public final class RunRecorder implements MiddlewareBase {
                         () -> {
                             if (sessionLease != null) sessionLease.capture();
                             var input = withMemory(messages, compaction);
-                            if (connection != null && connection == snapshot.fallbackModel()) {
+                            var requestMessages = recallResults.forModel(input, compaction);
+                            boolean expanded = requestMessages != input;
+                            if (connection != null && (expanded || connection == snapshot.fallbackModel())) {
                                 ContextBudget.check(connection, snapshot.agent().generation(),
-                                        new io.agentscope.core.middleware.ModelCallInput(input, tools, options, delegate));
+                                        new ModelCallInput(requestMessages, tools, options, delegate));
                             }
                             if (modelBudget.decrementAndGet() < 0)
                                 return Flux.error(
@@ -401,7 +430,7 @@ public final class RunRecorder implements MiddlewareBase {
                                             ChatUsage u = usage.get();
                                             if (!compaction && feedback != null && u != null && "SUCCEEDED".equals(modelStatus.get())) {
                                                 try {
-                                                    feedback.record(connection, new ModelCallInput(input, tools, options, delegate), u.getInputTokens());
+                                                    feedback.record(connection, new ModelCallInput(requestMessages, tools, options, delegate), u.getInputTokens());
                                                 } catch (RuntimeException failure) {
                                                     // 估算失败不能影响真实用量入账。
                                                     AgentDiagnostics.failure(rootId, "CONTEXT_ESTIMATE", "", failure);
@@ -426,7 +455,7 @@ public final class RunRecorder implements MiddlewareBase {
                                         }
                                     };
                             AtomicBoolean receivedResponse = new AtomicBoolean();
-                            Flux<ChatResponse> responses = Flux.defer(() -> delegate.stream(input, tools, options));
+                            Flux<ChatResponse> responses = Flux.defer(() -> delegate.stream(requestMessages, tools, options));
                             if (backup != null) {
                                 responses = responses.timeout(Mono.delay(AgentModelFactory.REQUEST_TIMEOUT), response -> Mono.never());
                             }

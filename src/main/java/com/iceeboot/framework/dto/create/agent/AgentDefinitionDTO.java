@@ -63,6 +63,13 @@ public class AgentDefinitionDTO {
     @Schema(description = "是否启用计划模式")
     private boolean planMode;
 
+    @Schema(description = "允许主动向用户提问")
+    private boolean askHumanEnabled;
+
+    @Schema(description = "执行前需用户确认的工具，* 表示全部")
+    @Size(max = 256)
+    private List<@NotBlank @Size(max = 256) String> confirmTools;
+
     @Schema(description = "输出格式")
     @NotNull
     private OutputFormat outputFormat;

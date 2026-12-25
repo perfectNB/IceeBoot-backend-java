@@ -6,6 +6,14 @@ import java.util.List;
 
 @Mapper
 public interface AgentMemoryMapper {
+    /** 仅查本次遗忘之后已采纳的自动提取结果，不向检索端返回原话证据。 */
+    @Select("""
+            SELECT id,patch_ciphertext FROM t_agent_memory_change
+            WHERE profile_id=#{profile} AND base_forget_epoch=#{epoch}
+              AND origin='MODEL' AND status='APPLIED' ORDER BY id DESC LIMIT 50
+            """)
+    List<MemoryChangeDO> recentAccepted(@Param("profile") long profile, @Param("epoch") long epoch);
+
     @Select("SELECT * FROM t_agent_memory_policy WHERE scope=#{scope} AND agent_id=#{agent}")
     MemoryPolicyDO policy(String scope, long agent);
 

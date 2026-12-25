@@ -1979,5 +1979,68 @@
     "name": "释放空闲沙箱",
     "code": "ai:sandbox:release:api",
     "parentCode": "ai:sandbox"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/knowledge/{id}/documents",
+    "name": "查询文档列表",
+    "code": "ai:knowledge:documents:api",
+    "parentCode": "ai:knowledge"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/knowledge/{id}/documents/{documentId}",
+    "name": "查看文档",
+    "code": "ai:knowledge:document:api",
+    "parentCode": "ai:knowledge"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/knowledge/{id}/documents",
+    "name": "导入文档",
+    "code": "ai:knowledge:upload:api",
+    "parentCode": "ai:knowledge"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/agent-console/knowledge/{id}/documents",
+    "name": "更新文档",
+    "code": "ai:knowledge:edit:api",
+    "parentCode": "ai:knowledge"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/agent-console/knowledge/{id}/documents/{documentId}",
+    "name": "删除文档",
+    "code": "ai:knowledge:remove:api",
+    "parentCode": "ai:knowledge"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/knowledge/{id}/search",
+    "name": "检索文档",
+    "code": "ai:knowledge:search:api",
+    "parentCode": "ai:knowledge"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/agents/{id}/sessions/{sessionId}/recall",
+    "name": "检索会话原文和记忆",
+    "code": "ai:session:recall:api",
+    "parentCode": "ai:agent"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{code}/runs/{runId}/interactions",
+    "name": "查询人工待办",
+    "code": "ai:run:interactions:api",
+    "parentCode": "ai:run"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{code}/runs/{runId}/interactions/{id}/reply",
+    "name": "答复人工待办",
+    "code": "ai:run:reply:api",
+    "parentCode": "ai:run"
   }
 ]

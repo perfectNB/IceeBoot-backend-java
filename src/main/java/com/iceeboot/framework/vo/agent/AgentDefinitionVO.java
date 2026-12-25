@@ -53,6 +53,12 @@ public class AgentDefinitionVO {
     @Schema(description = "是否启用计划模式")
     private boolean planMode;
 
+    @Schema(description = "允许主动向用户提问")
+    private boolean askHumanEnabled;
+
+    @Schema(description = "执行前需用户确认的工具，* 表示全部")
+    private List<String> confirmTools;
+
     @Schema(description = "输出格式")
     private OutputFormat outputFormat;
 

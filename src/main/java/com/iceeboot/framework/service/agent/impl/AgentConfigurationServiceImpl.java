@@ -9,6 +9,7 @@ import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.*;
 import com.iceeboot.framework.service.agent.IAgentPersistenceService;
 import com.iceeboot.framework.service.agent.convert.AgentModelConverter;
+import com.iceeboot.framework.service.agent.runtime.KnowledgeSearchTool;
 import com.iceeboot.framework.service.agent.runtime.SchemaSupport;
 import com.iceeboot.framework.service.agent.security.AgentSecrets;
 
@@ -87,6 +88,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         return mask(store.capability(id));
     }
 
+    /** 按能力类型验证配置，本地文档检索只接受服务端定义的只读工具参数。 */
     @Override
     public Capability saveCapability(Capability c) {
         if (c.kind() == CapabilityKind.TOOL || c.kind() == CapabilityKind.KNOWLEDGE) {
@@ -109,7 +111,8 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                                             "plan_enter",
                                             "plan_write",
                                             "plan_exit",
-                                            "todo_write", "deliver_artifact")
+                                            "todo_write", "deliver_artifact",
+                                            "ask_human", "recall_history", "agent_memory_search")
                                     .contains(c.code()),
                     ResponseMessage.Agent.TOOL_CODE_RESERVED);
         }
@@ -158,6 +161,18 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 require(
                         tool != null && tool.kind() != null,
                         ResponseMessage.Agent.TOOL_EXECUTION_CONFIG_REQUIRED);
+                if (c.kind() == CapabilityKind.KNOWLEDGE && old != null) {
+                    require(old.tool().kind() == tool.kind(), ResponseMessage.Agent.KNOWLEDGE_KIND_IMMUTABLE);
+                }
+                if (tool.kind() == ToolKind.LOCAL) {
+                    require(c.kind() == CapabilityKind.KNOWLEDGE, ResponseMessage.Agent.KNOWLEDGE_LOCAL_REQUIRED);
+                    tool = new ToolConfig(ToolKind.LOCAL, "", "", Map.of(), KnowledgeSearchTool.INPUT_SCHEMA,
+                            null, false, null);
+                    skill = null;
+                    mcp = null;
+                    sandbox = null;
+                    break;
+                }
                 require(
                         tool.inputSchema() != null
                                 && "object".equals(tool.inputSchema().get("type")),
@@ -266,8 +281,12 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         return mask(store.agent(id));
     }
 
+    /** 保存前检查人工确认配置，实际工具名称在发布时核对。 */
     @Override
     public AgentView saveAgent(AgentSpec a) {
+        for (String name : a.confirmTools()) {
+            require(!name.isBlank() && name.length() <= 256, ResponseMessage.Agent.CONFIRM_TOOLS_INVALID);
+        }
         AgentSpec old = a.id() == null ? null : store.agent(a.id()).draft();
         if (old != null && !old.code().equals(a.code()))
             throw new IceeBootException(ResponseMessage.Agent.AGENT_CODE_IMMUTABLE);
@@ -313,6 +332,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         return store.releases(id).stream().filter(r -> r.id().equals(nextId)).findFirst().orElseThrow();
     }
 
+    /** 按完整发布快照验证可引用的工具，包含技能附带工具与子智能体。 */
     @Override
     public PublishedAgent preview(long id) {
         AgentSpec a = store.agent(id).draft();
@@ -328,6 +348,12 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         for (Capability c : List.copyOf(capabilities.values()))
             if (c.kind() == CapabilityKind.SKILL)
                 bind(capabilities, c.skill().toolIds(), CapabilityKind.TOOL);
+        for (var capability : capabilities.values()) {
+            if (capability.kind() == CapabilityKind.TOOL || capability.kind() == CapabilityKind.KNOWLEDGE) {
+                require(!Set.of("ask_human", "recall_history", "agent_memory_search").contains(capability.code()),
+                        ResponseMessage.Agent.TOOL_CODE_RESERVED);
+            }
+        }
         if (a.sandboxEnabled()) {
             require(
                     a.sandboxTemplateId() != null,
@@ -345,10 +371,32 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
             AgentView v = store.agent(child);
             require(v.draft().enabled(), ResponseMessage.Agent.AGENT_CHILD_DISABLED);
             PublishedAgent p = store.release(v.activeReleaseId());
+            require(!"memory_search".equals(p.agent().code()), ResponseMessage.Agent.TOOL_CODE_RESERVED);
             validateTree(p, new HashSet<>(Set.of(a.code())), 1);
             children.add(p);
         }
+        validateConfirmations(a, capabilities.values(), children);
         return new PublishedAgent("",0,a,model,List.copyOf(capabilities.values()),List.copyOf(children), List.of(), fallback(a, model));
+    }
+
+    /** 拒绝拼错或已解绑的确认规则，防止发布后实际执行绕过预期。 */
+    private void validateConfirmations(AgentSpec spec, Collection<Capability> capabilities, List<PublishedAgent> children) {
+        if (spec.confirmTools().isEmpty()) return;
+        Set<String> names = new HashSet<>(Set.of("*"));
+        for (var capability : capabilities) {
+            if (capability.kind() == CapabilityKind.TOOL || capability.kind() == CapabilityKind.KNOWLEDGE) {
+                names.add(capability.code());
+            }
+            if (capability.kind() == CapabilityKind.MCP) {
+                for (String tool : capability.mcp().allowedTools()) names.add(capability.code() + "__" + tool);
+            }
+        }
+        for (var child : children) names.add("agent_" + child.agent().code());
+        if (spec.sandboxEnabled()) {
+            names.addAll(List.of("execute", "read_file", "write_file", "edit_file", "list_files", "glob_files", "grep_files",
+                    "deliver_artifact"));
+        }
+        require(names.containsAll(spec.confirmTools()), ResponseMessage.Agent.CONFIRM_TOOLS_INVALID);
     }
 
     private ModelConfig fallback(AgentSpec spec, ModelConfig primary) {
@@ -507,6 +555,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 v.callCount(), v.totalInputTokens(), v.totalOutputTokens(), v.totalCachedTokens());
     }
 
+    /** 仅替换环境变量，保留完整的交互策略。 */
     private static AgentSpec environment(AgentSpec a, Map<String, String> env) {
         return new AgentSpec(
                 a.id(),
@@ -530,6 +579,8 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 a.mcpIds(),
                 a.knowledgeIds(),
                 a.childAgentIds(),
-                env);
+                env,
+                a.askHumanEnabled(),
+                a.confirmTools());
     }
 }

@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS t_agent_sandbox_template (
 
 CREATE TABLE IF NOT EXISTS t_agent_knowledge (
     id BIGINT AUTO_INCREMENT NOT NULL PRIMARY KEY,
+    source_kind VARCHAR(16) NOT NULL DEFAULT 'HTTP',
     code VARCHAR(64) NOT NULL,
     name VARCHAR(120) NOT NULL,
     description TEXT,
@@ -137,6 +138,8 @@ CREATE TABLE IF NOT EXISTS t_agent_definition (
     sandbox_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     sandbox_template_id BIGINT,
     plan_mode BOOLEAN NOT NULL DEFAULT FALSE,
+    ask_human_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    confirm_tools_json TEXT,
     output_format VARCHAR(24) NOT NULL,
     output_schema_json LONGTEXT,
     generation_json LONGTEXT,
@@ -464,4 +467,44 @@ CREATE TABLE IF NOT EXISTS t_agent_sandbox_instance (
     KEY idx_sandbox_claim(scope_hash,status,idle_until),
     KEY idx_sandbox_cleanup(platform_hash,status,idle_until),
     KEY idx_sandbox_expiry(expires_at)
+);
+
+CREATE TABLE IF NOT EXISTS t_agent_knowledge_document (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    knowledge_id BIGINT NOT NULL,
+    name VARCHAR(160) NOT NULL,
+    content LONGTEXT NOT NULL,
+    character_count INT NOT NULL,
+    chunk_count INT NOT NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uk_knowledge_document_name(knowledge_id,name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS t_agent_knowledge_chunk (
+    document_id BIGINT NOT NULL,
+    chunk_index INT NOT NULL,
+    content TEXT NOT NULL,
+    PRIMARY KEY(document_id,chunk_index),
+    CONSTRAINT fk_knowledge_chunk_document FOREIGN KEY(document_id)
+        REFERENCES t_agent_knowledge_document(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS t_agent_interaction (
+    id VARCHAR(36) PRIMARY KEY,
+    run_id VARCHAR(36) NOT NULL,
+    actor_run_id VARCHAR(36) NOT NULL,
+    agent_code VARCHAR(128) NOT NULL,
+    kind VARCHAR(16) NOT NULL,
+    tool_name VARCHAR(256) NOT NULL,
+    question TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    preview TEXT NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    answer_cipher TEXT,
+    expires_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    replied_at BIGINT,
+    consumed INT NOT NULL DEFAULT 0,
+    KEY idx_agent_interaction_run(run_id,created_at),
+    KEY idx_agent_interaction_expiry(status,expires_at)
 );

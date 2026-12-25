@@ -31,4 +31,23 @@ public record AgentSpec(
         List<Long> mcpIds,
         List<Long> knowledgeIds,
         List<Long> childAgentIds,
-        Map<String, String> environment) {}
+        Map<String, String> environment,
+        boolean askHumanEnabled,
+        List<String> confirmTools) {
+    /** 历史发布快照没有人工协作字段，保持原来的执行行为。 */
+    public AgentSpec {
+        if (confirmTools == null) confirmTools = List.of();
+        else confirmTools = List.copyOf(confirmTools);
+    }
+
+    /** 保留原有直接模型调用及内部构造入口。 */
+    public AgentSpec(Long id, String code, String name, String description, String avatar, String prompt,
+            Long modelConfigId, Long fallbackModelConfigId, int maxRounds, boolean enabled, boolean sandboxEnabled,
+            Long sandboxTemplateId, boolean planMode, OutputFormat outputFormat, Map<String, Object> outputSchema,
+            Generation generation, List<Long> skillIds, List<Long> toolIds, List<Long> mcpIds,
+            List<Long> knowledgeIds, List<Long> childAgentIds, Map<String, String> environment) {
+        this(id, code, name, description, avatar, prompt, modelConfigId, fallbackModelConfigId, maxRounds,
+                enabled, sandboxEnabled, sandboxTemplateId, planMode, outputFormat, outputSchema, generation,
+                skillIds, toolIds, mcpIds, knowledgeIds, childAgentIds, environment, false, List.of());
+    }
+}

@@ -12,6 +12,7 @@ import com.iceeboot.framework.service.agent.*;
 import com.iceeboot.framework.service.agent.impl.AgentJobStorage;
 import com.iceeboot.framework.service.agent.security.AgentJobAccess;
 import com.iceeboot.framework.service.system.ISysUserService;
+import com.iceeboot.framework.vo.agent.AgentJobVO;
 import jakarta.validation.Validation;
 import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.Test;
@@ -46,7 +47,7 @@ class AgentClientTest {
                 new InvokeResult("r", "{\"text\":\"\"}", 1, 1, true),
                 new InvokeResult("r", "{\"text\":\"完成\"}{}", 1, 1, true));
         try (var validators = Validation.buildDefaultValidatorFactory()) {
-            var client = new AgentClient(execution, jobs, storage, access, new ObjectMapper(), validators.getValidator());
+            var client = new AgentClient(execution, jobs, storage, access, new ObjectMapper(), validators.getValidator(), null);
             assertThat(client.chat("chat", "测试", Answer.class).text()).isEqualTo("完成");
             assertThatThrownBy(() -> client.chat("chat", "测试", Answer.class)).hasMessage(ResponseMessage.Agent.JOB_OUTPUT_INVALID);
             assertThatThrownBy(() -> client.chat("chat", "测试", Answer.class)).hasMessage(ResponseMessage.Agent.JOB_OUTPUT_INVALID);
@@ -70,13 +71,43 @@ class AgentClientTest {
                     event(2, "child", AgentProgressType.TEXT_DELTA), event(3, "root", AgentProgressType.TOOL_FINISHED),
                     event(4, "root", AgentProgressType.REASONING_DELTA), event(5, "root", AgentProgressType.TEXT_DELTA),
                     event(6, "root", AgentProgressType.RUN_FINISHED)));
-            var client = new AgentClient(execution, jobs, storage, access, null, null);
+            var client = new AgentClient(execution, jobs, storage, access, null, null, null);
             assertThat(client.events("root", 1).collectList().block()).extracting(AgentProgress::sequence).containsExactly(5L, 6L);
             client.result("root");
             client.cancel("root");
             verify(jobs).status("chat", "root", caller);
             verify(jobs).cancel("chat", "root", caller);
             verify(access, times(3)).current("chat");
+        }
+    }
+
+    /** 业务流只收到根任务待办编号，纯文本流无法给出决定时必须取消任务。 */
+    @Test
+    void sanitizesWaitingEventAndStopsTextOnlyStream() {
+        var pending = new AgentProgress(1, AgentProgressType.PHASE, "root", "child", "root", "helper",
+                "确认工具", "参数", "item", "send", "WAITING_HUMAN", 1);
+        var job = new AgentJobVO("root", "s", "RUNNING", 1, null, null, null);
+        when(access.current("chat")).thenReturn(caller);
+        when(storage.ownedCode("2", "root")).thenReturn("chat");
+        when(jobs.submit(eq("chat"), anyString(), any(), eq(caller))).thenReturn(job);
+        when(jobs.events("chat", "root", 0L, caller)).thenReturn(Flux.just(pending));
+        try (var validators = Validation.buildDefaultValidatorFactory(); var token = mockStatic(TokenUtils.class)) {
+            token.when(TokenUtils::getCurrentUserId).thenReturn(2L);
+            var interactions = mock(IAgentInteractionService.class);
+            var client = new AgentClient(execution, jobs, storage, access, new ObjectMapper(),
+                    validators.getValidator(), interactions);
+            assertThat(client.events("root", 0).blockFirst()).isEqualTo(new AgentProgress(1, AgentProgressType.PHASE,
+                    "root", "root", "", "chat", "等待用户答复", "", "item", "", "WAITING_HUMAN", 1));
+            client.interactions("root");
+            client.answer("root", "question", "答复");
+            client.confirm("root", "item", false);
+            verify(interactions).list("chat", "root", caller);
+            verify(interactions).reply("chat", "root", "question", caller, "答复", null);
+            verify(interactions).reply("chat", "root", "item", caller, null, false);
+            verify(jobs, never()).cancel("chat", "root", caller);
+            assertThatThrownBy(() -> client.stream("chat", "发送").blockLast(java.time.Duration.ofSeconds(5)))
+                    .hasMessage(ResponseMessage.Agent.HUMAN_REQUIRED);
+            verify(jobs).cancel("chat", "root", caller);
         }
     }
 

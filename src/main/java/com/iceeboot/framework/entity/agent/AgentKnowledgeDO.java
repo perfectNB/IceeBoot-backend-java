@@ -35,6 +35,10 @@ public class AgentKnowledgeDO extends IceeBootDO {
     @TableField(value = "enabled", updateStrategy = FieldStrategy.ALWAYS)
     private Boolean enabled;
 
+    @Schema(description = "知识库类型，历史连接默认继续使用 HTTP")
+    @TableField("source_kind")
+    private String sourceKind;
+
     @Schema(description = "检索接口地址")
     @TableField(value = "url", updateStrategy = FieldStrategy.ALWAYS)
     private String url;
