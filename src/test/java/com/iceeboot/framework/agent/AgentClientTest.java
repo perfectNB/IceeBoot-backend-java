@@ -33,6 +33,21 @@ class AgentClientTest {
     private final AgentJobAccess access = mock(AgentJobAccess.class);
     private final Caller caller = new Caller("2", "session");
 
+    /** 同一组选项经普通调用与队列提交后仍保留传入的技能、会话和附件。 */
+    @Test
+    void forwardsTurnOptions() {
+        when(access.current("chat")).thenReturn(caller);
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var client = new AgentClient(execution, jobs, storage, access, new ObjectMapper(), factory.getValidator(), null, null);
+            var options = AgentOptions.builder().sessionId("s").skillCodes(List.of("brief")).attachmentIds(List.of("f")).build();
+            client.chat("chat", "摘要", options);
+            client.submitWithOptions("chat", "摘要", "request", options);
+            var expected = new InvokeRequest("摘要", "s", List.of("f"), List.of("brief"), null);
+            verify(execution).invoke("chat", expected, caller);
+            verify(jobs).submit("chat", "request", expected, caller);
+        }
+    }
+
     /** 结构化业务响应。
      * @author CodeIcee
      */

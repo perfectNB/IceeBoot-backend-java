@@ -14,6 +14,17 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+import com.iceeboot.framework.service.agent.runtime.KnowledgeImportReader;
+import com.iceeboot.framework.vo.agent.AgentKnowledgeImportVO;
+import com.iceeboot.common.constant.ResponseMessage;
+import com.iceeboot.common.exception.IceeBootException;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import java.nio.charset.StandardCharsets;
+import org.springframework.web.multipart.MultipartFile;
+import java.io.IOException;
 import java.util.List;
 
 /** 本地知识库文档管理。
@@ -43,6 +54,37 @@ public class AgentKnowledgeDocumentController {
     public R<AgentKnowledgeDocumentVO> detail(@PathVariable long id, @PathVariable long documentId) {
         access.admin();
         return R.ok(documents.detail(id, documentId));
+    }
+
+    /** 仅允许具有原件下载权限的超级管理员按库及文档编号读取原件。 */
+    @Operation(summary = "下载知识库原件")
+    @GetMapping("/documents/{documentId}/source")
+    @RequirePermission(dynamic = true)
+    public ResponseEntity<byte[]> download(@PathVariable long id, @PathVariable long documentId) {
+        access.admin();
+        var file = documents.download(id, documentId);
+        var disposition = ContentDisposition.attachment().filename(file.name(), StandardCharsets.UTF_8).build();
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(file.content());
+    }
+
+    /** 按文件独立提交，重试时不重复写入已成功的正文。 */
+    @Operation(summary = "导入知识库文件")
+    @PostMapping("/import")
+    @RequirePermission(dynamic = true)
+    public R<AgentKnowledgeImportVO> importFile(@PathVariable long id, @RequestPart MultipartFile file) {
+        access.admin();
+        if (file.isEmpty() || file.getSize() > KnowledgeImportReader.MAX_BYTES) {
+            throw new IceeBootException(ResponseMessage.Agent.KNOWLEDGE_FILE_INVALID);
+        }
+        try {
+            return R.ok(documents.importFile(id, file.getOriginalFilename(), file.getBytes()));
+        } catch (IOException failure) {
+            throw new IceeBootException(ResponseMessage.Agent.KNOWLEDGE_FILE_INVALID);
+        }
     }
 
     /** 同步导入文本及分片。 */

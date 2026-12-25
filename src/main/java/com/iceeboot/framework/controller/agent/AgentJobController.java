@@ -39,7 +39,8 @@ public class AgentJobController {
     @RequirePermission(dynamic = true)
     public R<AgentJobVO> submit(@PathVariable String code, @Valid @RequestBody AgentJobDTO input) {
         return R.ok(jobs.submit(code, input.getRequestId(),
-                new InvokeRequest(input.getInput(), input.getSessionId(), input.getAttachmentIds()), access.admin()));
+                new InvokeRequest(input.getInput(), input.getSessionId(), input.getAttachmentIds(),
+                        input.getSkillCodes(), input.getContinuePlanRunId()), access.admin()));
     }
 
     /** 查询任务回执。 */

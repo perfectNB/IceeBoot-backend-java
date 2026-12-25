@@ -7,10 +7,15 @@ import com.iceeboot.framework.dto.create.agent.AgentKnowledgeSearchDTO;
 import com.iceeboot.framework.dto.update.agent.AgentKnowledgeDocumentUpdateDTO;
 import com.iceeboot.framework.enums.agent.CapabilityKind;
 import com.iceeboot.framework.enums.agent.ToolKind;
+import com.iceeboot.framework.model.agent.AgentFileContent;
+import com.iceeboot.framework.service.agent.runtime.KnowledgeImportReader;
+import com.iceeboot.framework.service.agent.security.AgentSecrets;
 import com.iceeboot.framework.model.agent.Capability;
+import com.iceeboot.framework.model.agent.AgentKnowledgeSearch;
 import com.iceeboot.framework.service.agent.IAgentKnowledgeDocumentService;
 import com.iceeboot.framework.vo.agent.AgentKnowledgeDocumentVO;
 import com.iceeboot.framework.vo.agent.AgentKnowledgeMatchVO;
+import com.iceeboot.framework.vo.agent.AgentKnowledgeImportVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Base64;
 
 /** 小型文档库按库隔离，正文和检索分片在同一事务内更新。
  * @author CodeIcee
@@ -29,6 +35,7 @@ import java.util.List;
 @Transactional(readOnly = true)
 public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumentService {
     private final JdbcTemplate database;
+    private final AgentSecrets secrets;
 
     /** 管理员可预览未启用的本地库。写入先锁定库记录，避免并发超量或删除时留下孤立文档。 */
     private void requireLocal(long knowledgeId, boolean lock) {
@@ -39,16 +46,16 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
         }
     }
 
-    /** 每库最多一百篇，列表只读元数据。 */
+    /** 每库最多一百篇，列表只读元数据及原件存在标记。 */
     @Override
     public List<AgentKnowledgeDocumentVO> list(long knowledgeId) {
         requireLocal(knowledgeId, false);
         return database.query("""
-                SELECT id,name,character_count,chunk_count,updated_at
+                SELECT id,name,character_count,chunk_count,updated_at, source_cipher IS NOT NULL AS has_source
                 FROM t_agent_knowledge_document WHERE knowledge_id=? ORDER BY updated_at DESC,id DESC
                 """, (row, index) -> new AgentKnowledgeDocumentVO(row.getLong("id"), row.getString("name"),
                 row.getInt("character_count"), row.getInt("chunk_count"),
-                row.getTimestamp("updated_at").toLocalDateTime(), null), knowledgeId);
+                row.getTimestamp("updated_at").toLocalDateTime(), null, row.getBoolean("has_source")), knowledgeId);
     }
 
     /** 同时校验文档编号和库编号，避免跨库查看。 */
@@ -58,14 +65,29 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
         return load(knowledgeId, documentId);
     }
 
+    /** 单条读取原件并解密。文档不存在、已手改或跨库时均不泄露其他库的资料。 */
+    @Override
+    public AgentFileContent download(long knowledgeId, long documentId) {
+        requireLocal(knowledgeId, false);
+        return database.query("""
+                SELECT name,source_cipher FROM t_agent_knowledge_document
+                WHERE knowledge_id=? AND id=? AND source_cipher IS NOT NULL
+                """, (row, index) -> {
+            String source = secrets.decrypt(row.getString("source_cipher"));
+            return new AgentFileContent(Long.toString(documentId), row.getString("name"), Base64.getDecoder().decode(source));
+        }, knowledgeId, documentId).stream().findFirst().orElseThrow(() ->
+                new IceeBootException(404, ResponseMessage.Agent.KNOWLEDGE_SOURCE_MISSING));
+    }
+
     /** 保存和读取返回相同的详情结构。 */
     private AgentKnowledgeDocumentVO load(long knowledgeId, long documentId) {
         return database.query("""
-                SELECT id,name,character_count,chunk_count,updated_at,content
+                SELECT id,name,character_count,chunk_count,updated_at,content, source_cipher IS NOT NULL AS has_source
                 FROM t_agent_knowledge_document WHERE knowledge_id=? AND id=?
                 """, (row, index) -> new AgentKnowledgeDocumentVO(row.getLong("id"), row.getString("name"),
                 row.getInt("character_count"), row.getInt("chunk_count"),
-                row.getTimestamp("updated_at").toLocalDateTime(), row.getString("content")), knowledgeId, documentId)
+                row.getTimestamp("updated_at").toLocalDateTime(), row.getString("content"), row.getBoolean("has_source")),
+                knowledgeId, documentId)
                 .stream().findFirst().orElseThrow(() -> new IceeBootException(404,
                         ResponseMessage.Agent.KNOWLEDGE_DOCUMENT_NOT_FOUND));
     }
@@ -75,6 +97,38 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
     @Transactional(rollbackFor = Exception.class)
     public AgentKnowledgeDocumentVO create(long knowledgeId, AgentKnowledgeDocumentDTO request) {
         requireLocal(knowledgeId, true);
+        return insert(knowledgeId, request, null);
+    }
+
+    /** 先取得库行锁，再核对精确正文。相同名称但正文不同，仍按新增冲突处理。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AgentKnowledgeImportVO importFile(long knowledgeId, String name, byte[] source) {
+        var request = KnowledgeImportReader.parse(name, source);
+        requireLocal(knowledgeId, true);
+        String content = request.getContent();
+        if (content == null || content.isBlank() || content.length() > 200000) {
+            throw new IceeBootException(ResponseMessage.Agent.KNOWLEDGE_DOCUMENT_INVALID);
+        }
+        // 数据库排序规则可能忽略大小写或重音，不能仅凭 SQL 等值判断重复。
+        var existing = database.query("""
+                SELECT id,name,content FROM t_agent_knowledge_document WHERE knowledge_id=? AND content=?
+                """, rows -> {
+            while (rows.next()) {
+                if (content.equals(rows.getString("content"))) {
+                    return new AgentKnowledgeImportVO(rows.getLong("id"), rows.getString("name"), true);
+                }
+            }
+            return null;
+        }, knowledgeId, content);
+        if (existing != null) return existing;
+        String encrypted = secrets.encrypt(Base64.getEncoder().encodeToString(source));
+        var created = insert(knowledgeId, request, encrypted);
+        return new AgentKnowledgeImportVO(created.id(), created.name(), false);
+    }
+
+    /** 新增与导入共用分片和容量规则，由入口方法持有事务和库锁。 */
+    private AgentKnowledgeDocumentVO insert(long knowledgeId, AgentKnowledgeDocumentDTO request, String sourceCipher) {
         Integer count = database.queryForObject(
                 "SELECT COUNT(*) FROM t_agent_knowledge_document WHERE knowledge_id=?", Integer.class, knowledgeId);
         if (count != null && count >= 100) {
@@ -85,14 +139,15 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
         try {
             database.update(connection -> {
                 var statement = connection.prepareStatement("""
-                        INSERT INTO t_agent_knowledge_document(knowledge_id,name,content,character_count,chunk_count)
-                        VALUES(?,?,?,?,?)
+                        INSERT INTO t_agent_knowledge_document(knowledge_id,name,content,character_count,chunk_count,source_cipher)
+                        VALUES(?,?,?,?,?,?)
                         """, new String[]{"id"});
                 statement.setLong(1, knowledgeId);
                 statement.setString(2, request.getName().strip());
                 statement.setString(3, request.getContent());
                 statement.setInt(4, request.getContent().codePointCount(0, request.getContent().length()));
                 statement.setInt(5, chunks.size());
+                statement.setString(6, sourceCipher);
                 return statement;
             }, key);
         } catch (DuplicateKeyException duplicate) {
@@ -103,7 +158,7 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
         return saveChunks(knowledgeId, generated.longValue(), chunks);
     }
 
-    /** 重建当前文档的分片，更新失败时原文和旧分片一起恢复。 */
+    /** 手工更新清除旧原件，失败时原件、正文和旧分片一起恢复。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AgentKnowledgeDocumentVO update(long knowledgeId, AgentKnowledgeDocumentUpdateDTO request) {
@@ -112,7 +167,7 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
         String content = request.getContent();
         try {
             int updated = database.update("""
-                    UPDATE t_agent_knowledge_document SET name=?,content=?,character_count=?,chunk_count=?,
+                    UPDATE t_agent_knowledge_document SET name=?,content=?,character_count=?,chunk_count=?,source_cipher=NULL,
                     updated_at=CURRENT_TIMESTAMP(3) WHERE knowledge_id=? AND id=?
                     """, request.getName().strip(), content, content.codePointCount(0, content.length()),
                     chunks.size(), knowledgeId, request.getId());
@@ -174,6 +229,12 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
     /** 只查询发布时已绑定且当前仍存在、启用的同一库。停用和删除对旧会话立即生效。 */
     @Override
     public List<AgentKnowledgeMatchVO> searchBound(Capability library, String query) {
+        return searchBound(library, query, null);
+    }
+
+    /** 所有绑定均实时核对库状态，文档授权从调用者的版本中取出。 */
+    @Override
+    public List<AgentKnowledgeMatchVO> searchBound(Capability library, String query, AgentKnowledgeSearch options) {
         if (library == null || library.kind() != CapabilityKind.KNOWLEDGE || !library.enabled()
                 || library.tool() == null || library.tool().kind() != ToolKind.LOCAL || library.id() == null) {
             throw new IceeBootException(ResponseMessage.Agent.KNOWLEDGE_LOCAL_REQUIRED);
@@ -183,6 +244,8 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
                     AND enabled=TRUE AND del_flag=0
                 """, Long.class, library.id(), library.code());
         if (ids.isEmpty()) throw new IceeBootException(ResponseMessage.Agent.KNOWLEDGE_LOCAL_REQUIRED);
-        return KnowledgeDocumentSearch.search(database, library.id(), query, 5);
+        if (options == null) return KnowledgeDocumentSearch.search(database, library.id(), query, 5);
+        return KnowledgeDocumentSearch.search(database, library.id(), query, options.topK(), options.minScore(),
+                options.documentIds().get(library.id()));
     }
 }

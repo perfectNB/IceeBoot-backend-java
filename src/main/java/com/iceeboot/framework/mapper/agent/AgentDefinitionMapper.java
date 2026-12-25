@@ -9,6 +9,10 @@ import org.apache.ibatis.annotations.Param;
 /** 智能体定义 Mapper 接口。 */
 @Mapper
 public interface AgentDefinitionMapper extends BaseMapper<AgentDefinitionDO> {
+    /** 删除智能体时同步释放唯一事件名并清除回调密钥。 */
+    @org.apache.ibatis.annotations.Delete("DELETE FROM t_agent_event_binding WHERE agent_id=#{id}")
+    int deleteEventBinding(@Param("id") long id);
+
     java.util.List<AgentDefinitionDO> selectWithStats(
             @Param("id") Long id, @Param("code") String code);
 

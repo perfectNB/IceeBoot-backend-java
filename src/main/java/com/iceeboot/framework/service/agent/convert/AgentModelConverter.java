@@ -35,7 +35,7 @@ public final class AgentModelConverter {
                 c.sandbox());
     }
 
-    /** 回填智能体主键时保留人工协作策略。 */
+    /** 回填智能体主键时保留人工协作与检索授权。 */
     public static AgentSpec withId(AgentSpec a, Long id) {
         return new AgentSpec(
                 id,
@@ -62,6 +62,7 @@ public final class AgentModelConverter {
                 a.environment(),
                 a.askHumanEnabled(),
                 a.confirmTools(),
-                a.runLimits());
+                a.runLimits(),
+                a.knowledgeSearch());
     }
 }

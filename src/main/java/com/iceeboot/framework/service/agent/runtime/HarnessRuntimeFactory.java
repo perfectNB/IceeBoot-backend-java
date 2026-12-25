@@ -121,10 +121,15 @@ public class HarnessRuntimeFactory {
             List<AutoCloseable> resources,
             String session) {
         Toolkit toolkit = new Toolkit();
+        var libraries = new ArrayList<Capability>();
         // 显式工具与已绑定 Skill 的关联工具均来自同一个不可变能力白名单。
         for (var c : p.capabilities()) {
             if (c.kind() == CapabilityKind.KNOWLEDGE && c.tool().kind() == ToolKind.LOCAL) {
-                toolkit.registerAgentTool(new KnowledgeSearchTool(c, knowledgeDocuments));
+                if (p.agent().knowledgeSearch() == null) {
+                    toolkit.registerAgentTool(new KnowledgeSearchTool(c, knowledgeDocuments));
+                } else {
+                    libraries.add(c);
+                }
                 continue;
             }
             if (c.kind() == CapabilityKind.TOOL || c.kind() == CapabilityKind.KNOWLEDGE)
@@ -138,6 +143,9 @@ public class HarnessRuntimeFactory {
                                 users,
                                 p.agent().sandboxEnabled(),
                                 recorder::toolFailure));
+        }
+        if (!libraries.isEmpty()) {
+            toolkit.registerAgentTool(new KnowledgeSearchTool(libraries, p.agent().knowledgeSearch(), knowledgeDocuments));
         }
         mcpClients.register(p, caller, session, toolkit, recorder, resources);
         for (var child : p.children()) {
@@ -190,7 +198,7 @@ public class HarnessRuntimeFactory {
             toolkit.registerAgentTool(new ViewImageTool(recorder.media));
         }
         boolean canAsk = p.agent().askHumanEnabled() && recorder.interactionTimeoutMillis() > 0 && interactions != null;
-        if (canAsk || !p.agent().confirmTools().isEmpty()) {
+        if (canAsk || !p.agent().confirmTools().isEmpty() || !recorder.plan.confirmAgain.isEmpty()) {
             var gate = new HumanInteractionGate(interactions, p, caller, recorder,
                     recorder.interactionTimeoutMillis(), Set.copyOf(toolkit.getToolNames()));
             if (canAsk) toolkit.registerAgentTool(gate);
@@ -241,6 +249,11 @@ public class HarnessRuntimeFactory {
                     e);
         }
         Model primary = models.create(p.model(), p.agent().generation());
+        Model executionModel = observedModel(primary, p, recorder, false);
+        var rules = p.agent().runLimits();
+        if (rules != null && rules.reviewCriteria() != null && !rules.reviewCriteria().isBlank()) {
+            executionModel = new ReviewedModel(executionModel, recorder, rules.reviewCriteria());
+        }
         var builder =
                 HarnessAgent.builder()
                         .name(p.agent().code())
@@ -248,7 +261,7 @@ public class HarnessRuntimeFactory {
                         .sessionLogStore(conversations.logStore(recorder))
                         .stateStore(conversations.stateStore(p.agent().id(), caller.userId(), session))
                         .sysPrompt(prompt)
-                        .model(observedModel(primary, p, recorder, false))
+                        .model(executionModel)
                         .generateOptions(models.options(p.model(), p.agent().generation()))
                         .modelExecutionConfig(
                                 ExecutionConfig.builder()

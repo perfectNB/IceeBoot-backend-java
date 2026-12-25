@@ -199,6 +199,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                 throw new IceeBootException(
                         ResultCodeEnum.ERROR.getCode(),
                         ResponseMessage.Agent.EXECUTION_SESSION_BUSY);
+            recorder.prepareTurn(request, conversations, session);
             turnId = recorder.id;
             List<Msg> input;
             if (resuming) {
@@ -226,7 +227,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
             recorder.beginStage("ENVIRONMENT", "首次模型调用前准备（含上下文恢复）");
             recorder.beginStage("ATTACHMENTS_LOAD", "读取本轮附件");
             // 按会话发布版区分直接模型输入与沙箱文件，禁止仅凭前端传入的附件编号访问其他会话。
-            List<AgentFileContent> attached=files.bind(p.agent().id(),caller.userId(),session,turnId,request.attachmentIds());
+            List<AgentFileContent> attached=files.bind(p.agent().id(),caller.userId(),session,turnId,recorder.turnAttachments());
             recorder.files(new RunFiles(files,p.agent().id(),caller.userId(),session,turnId,attached));
             recorder.endStage("ATTACHMENTS_LOAD", "SUCCEEDED");
             recorder.beginStage("ASSEMBLY", "装配技能与工具");

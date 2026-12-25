@@ -53,7 +53,7 @@ class AgentKnowledgeDocumentTest {
     @BeforeEach
     void setup() throws Exception {
         fixture = new AgentFixture();
-        var proxy = new ProxyFactory(new AgentKnowledgeDocumentServiceImpl(fixture.jdbc));
+        var proxy = new ProxyFactory(new AgentKnowledgeDocumentServiceImpl(fixture.jdbc, fixture.secrets));
         var transactions = new DataSourceTransactionManager(fixture.jdbc.getDataSource());
         proxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
         documents = (IAgentKnowledgeDocumentService) proxy.getProxy();

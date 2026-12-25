@@ -62,6 +62,9 @@ public class AgentDefinitionVO {
     @Schema(description = "父子智能体共享的执行限制")
     private AgentRunLimitsVO runLimits;
 
+    @Schema(description = "统一检索选项，未指定时按库分别提供工具")
+    private AgentKnowledgeSearchOptionsVO knowledgeSearch;
+
     @Schema(description = "输出格式")
     private OutputFormat outputFormat;
 

@@ -41,6 +41,27 @@ public class AgentClient {
         return files.uploadForCode(code, access.current(code), sessionId, name, bytes);
     }
 
+    /** 在已有会话或新会话中使用本轮选项。 */
+    public InvokeResult chat(String code, String message, AgentOptions options) {
+        return execution.invoke(code, validated(message, options), access.current(code));
+    }
+
+    /** 仅列出当前用户这次后台执行交付的文件，排除用户输入附件。 */
+    public List<AgentFileVO> artifacts(String runId) {
+        String code = ownedCode(runId);
+        var caller = access.current(code);
+        var job = jobs.status(code, runId, caller);
+        return files.artifacts(code, caller.userId(), job.sessionId(), runId);
+    }
+
+    /** 下载时重新检查任务归属、编码权限与产物关系。 */
+    public AgentFileContent downloadArtifact(String runId, String fileId) {
+        String code = ownedCode(runId);
+        var caller = access.current(code);
+        var job = jobs.status(code, runId, caller);
+        return files.downloadArtifact(code, caller.userId(), job.sessionId(), runId, fileId);
+    }
+
     /** 单轮直接调用。 */
     public String chat(String code, String message) {
         return chat(code, message, (String) null).output();
@@ -82,10 +103,15 @@ public class AgentClient {
 
     /** 提交含附件的后台任务，幂等校验包含文件编号及顺序。 */
     public AgentJobVO submit(String code, String message, String sessionId, String requestId, List<String> attachmentIds) {
+        return submitWithOptions(code, message, requestId, new AgentOptions(sessionId, attachmentIds, null, null));
+    }
+
+    /** 异步指定技能或继续计划，同一请求号的选项必须一致。 */
+    public AgentJobVO submitWithOptions(String code, String message, String requestId, AgentOptions options) {
         if (requestId == null || !requestId.matches("[a-zA-Z0-9_-]{1,64}")) {
             throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
         }
-        return jobs.submit(code, requestId, validated(message, sessionId, attachmentIds), access.current(code));
+        return jobs.submit(code, requestId, validated(message, options), access.current(code));
     }
 
     /** 返回排队进度、执行状态和终态结果。 */
@@ -148,7 +174,12 @@ public class AgentClient {
 
     /** 附件流式调用复用后台任务的权限、版本与幂等检查。 */
     public Flux<String> stream(String code, String message, String sessionId, List<String> attachmentIds) {
-        InvokeRequest request = validated(message, sessionId, attachmentIds);
+        return streamWithOptions(code, message, new AgentOptions(sessionId, attachmentIds, null, null));
+    }
+
+    /** 流式调用只读取本轮所选技能。 */
+    public Flux<String> streamWithOptions(String code, String message, AgentOptions options) {
+        InvokeRequest request = validated(message, options);
         Caller caller = access.current(code);
         String requestId = UUID.randomUUID().toString();
         return Flux.defer(() -> {
@@ -178,11 +209,20 @@ public class AgentClient {
 
     /** 与控制台共用输入限制。 */
     private InvokeRequest validated(String message, String sessionId, List<String> attachmentIds) {
-        if (attachmentIds == null || attachmentIds.stream().anyMatch(id -> id == null || id.isBlank())
-                || (!attachmentIds.isEmpty() && (sessionId == null || sessionId.isBlank()))) {
+        if (attachmentIds == null) throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
+        return validated(message, new AgentOptions(sessionId, attachmentIds, null, null));
+    }
+
+    /** 续接必须关联原会话，输入限制与 HTTP 请求保持一致。 */
+    private InvokeRequest validated(String message, AgentOptions options) {
+        if (options == null) throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
+        var sessionId = options.sessionId();
+        var attachmentIds = options.attachmentIds();
+        if (attachmentIds.stream().anyMatch(id -> id == null || id.isBlank())
+                || ((!attachmentIds.isEmpty() || options.continuePlanRunId() != null) && (sessionId == null || sessionId.isBlank()))) {
             throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
         }
-        var request = new InvokeRequest(message, sessionId, List.copyOf(attachmentIds));
+        var request = new InvokeRequest(message, sessionId, attachmentIds, options.skillCodes(), options.continuePlanRunId());
         if (!validator.validate(request).isEmpty()) throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
         return request;
     }

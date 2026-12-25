@@ -12,6 +12,15 @@ public interface AgentFileMapper {
     List<byte[]> chunks(String id);
     @Select("SELECT * FROM t_agent_file WHERE agent_id=#{agent} AND user_id=#{user} AND session_id=#{session} AND id=#{id}")
     AgentFileDO file(@Param("agent") long agent,@Param("user") String user,@Param("session") String session,@Param("id") String id);
+    /** 只允许本次后台执行交付给当前用户的产物，历史产物再次用作输入时也不能冒充输出。 */
+    @Select("""
+            SELECT f.* FROM t_agent_file f JOIN t_agent_run_file rf ON rf.file_id=f.id
+            WHERE f.agent_id=#{agent} AND f.user_id=#{user} AND f.session_id=#{session} AND rf.run_id=#{run}
+            AND rf.purpose='OUTPUT' AND f.kind='ARTIFACT' ORDER BY f.create_time,f.id
+            """)
+    List<AgentFileDO> outputs(@Param("agent") long agent, @Param("user") String user,
+            @Param("session") String session, @Param("run") String run);
+
     @Select("SELECT DISTINCT f.* FROM t_agent_file f JOIN t_agent_run_file rf ON rf.file_id=f.id WHERE f.agent_id=#{agent} AND f.user_id=#{user} AND f.session_id=#{session} AND rf.run_id=#{run} ORDER BY f.create_time,f.id LIMIT 100")
     List<AgentFileDO> runFiles(@Param("agent") long agent,@Param("user") String user,@Param("session") String session,@Param("run") String run);
     @Insert("INSERT IGNORE INTO t_agent_run_file(run_id,file_id) VALUES(#{run},#{file})")

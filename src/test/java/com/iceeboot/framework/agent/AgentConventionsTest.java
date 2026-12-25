@@ -40,7 +40,7 @@ class AgentConventionsTest {
                                 .startsWith("com.iceeboot.framework.dto.");
                     }
             }
-        assertThat(endpoints).isEqualTo(108);
+        assertThat(endpoints).isEqualTo(121);
     }
 
     @Test

@@ -21,7 +21,13 @@ public class GithubSkillSource {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
-    public Archive download(AgentSkillGithubDTO request) {
+    /** 固定验证后的下载位置及解析目录。
+     * @author CodeIcee
+     */
+    public record Target(URI uri, String directory) {}
+
+    /** 记录来源和下载时复用统一的仓库及目录校验，不保存带有凭据的地址。 */
+    public Target resolve(AgentSkillGithubDTO request) {
         try {
             URI url = URI.create(request.getUrl().trim());
             if (!"https".equalsIgnoreCase(url.getScheme()) || !"github.com".equalsIgnoreCase(url.getHost())
@@ -42,6 +48,19 @@ public class GithubSkillSource {
             if (path!=null && !path.isBlank()) path=SkillArchiveParser.safePath(path.trim());
             String suffix=ref==null || ref.isBlank()?"":"/"+URLEncoder.encode(ref.trim(),StandardCharsets.UTF_8).replace("+","%20");
             URI target=URI.create("https://api.github.com/repos/"+parts[0]+"/"+repo+"/zipball"+suffix);
+            validateTarget(target);
+            return new Target(target, path);
+        } catch (IllegalArgumentException failure) {
+            throw new IceeBootException(ResponseMessage.Agent.SKILL_IMPORT_GITHUB_URL);
+        }
+    }
+
+    /** 下载公开归档，重定向目标再次检查。 */
+    public Archive download(AgentSkillGithubDTO request) {
+        try {
+            Target source = resolve(request);
+            URI target = source.uri();
+            String path = source.directory();
             for(int redirects=0;redirects<=3;redirects++) {
                 validateTarget(target);
                 HttpResponse<byte[]> response=send(target);

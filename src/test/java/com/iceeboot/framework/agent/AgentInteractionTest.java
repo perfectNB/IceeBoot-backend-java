@@ -298,6 +298,39 @@ class AgentInteractionTest {
         assertThat(childCalls).hasValue(2);
     }
 
+    /** 计划已经执行过的外部操作在继续时必须重新确认，即使原配置没有要求审批。 */
+    @Test
+    void requiresConsentBeforeRepeatingPlanWork() {
+        var tool = fixture.http("send", "http://127.0.0.1:" + server.getAddress().getPort() + "/send");
+        var draft = fixture.draft("helper", fixture.model().id(), List.of(), List.of(tool.id()),
+                List.of(), List.of(), false, null);
+        com.fasterxml.jackson.databind.node.ObjectNode fields = fixture.json.valueToTree(draft);
+        fields.put("planMode", true);
+        fields.putObject("runLimits").put("requirePlan", true);
+        fixture.publish(fixture.configs.saveAgent(fixture.json.convertValue(fields, AgentSpec.class)));
+        var calls = new AtomicInteger();
+        when(models.create(any(), any())).thenReturn(model((messages, tools) -> {
+            int count = calls.incrementAndGet();
+            if (count == 1) return tool("todo_write", Map.of("todos", List.of(Map.of(
+                    "content", "发送并整理回执", "status", "in_progress"))));
+            if (count == 3) return text("未完成", 5, 3);
+            return ChatResponse.builder().id("response-" + count).content(List.of(ToolUseBlock.builder()
+                    .id("send-" + count).name("send").input(Map.of()).content("{}").build()))
+                    .finishReason("tool_calls").build();
+        }));
+        var first = jobs.submit("helper", "original", new InvokeRequest("执行", "session"), OWNER);
+        assertThat(result(first.runId()).text()).isEqualTo(ResponseMessage.Agent.PLAN_INCOMPLETE);
+        assertThat(requests).hasValue(1);
+        var next = jobs.submit("helper", "continued",
+                new InvokeRequest("继续", "session", List.of(), List.of(), first.runId()), OWNER);
+        var event = jobs.events("helper", next.runId(), 0, OWNER)
+                .filter(row -> "WAITING_HUMAN".equals(row.status()) || row.type() == AgentProgressType.ERROR).blockFirst(WAIT);
+        assertThat(event).isNotNull();
+        assertThat(event.status()).as(event.text()).isEqualTo("WAITING_HUMAN");
+        peer.reply("helper", next.runId(), event.callId(), OWNER, null, false);
+        assertThat(requests).hasValue(1);
+    }
+
     /** 模型请求有外部副作用的动作。 */
     private void sendRequest() {
         var count = new AtomicInteger();

@@ -29,4 +29,10 @@ public record AgentRunLimitsDTO(
         @Schema(description = "单用户本智能体每日费用上限（元，UTC）")
         @DecimalMin("0") @DecimalMax("1000000") @Digits(integer = 7, fraction = 6) BigDecimal maxDailyCost,
         @Schema(description = "沙箱工具累计执行上限（秒）")
-        @Min(0) @Max(86400) Integer maxSandboxSeconds) {}
+        @Min(0) @Max(86400) Integer maxSandboxSeconds,
+        @Schema(description = "必须交付的文件扩展名")
+        @Size(max = 8) java.util.List<@NotBlank @Pattern(regexp = "[a-zA-Z0-9]{1,12}") String> requiredFiles,
+        @Schema(description = "必须完成计划") Boolean requirePlan,
+        @Schema(description = "必须有可核实的本地知识库引用") Boolean requireCitation,
+        @Schema(description = "自检要求，填写后对最终文本进行一次无工具复核")
+        @Size(max = 500) String reviewCriteria) {}

@@ -30,6 +30,15 @@ public class AgentWorkbenchController {
         if(user==null || !users.getUserRoles(user).contains("superAdmin")) throw new IceeBootException(403,ResponseMessage.Agent.SUPER_ADMIN_REQUIRED);
         return user.toString();
     }
+    /** 选项不包含技能正文、脚本和环境变量。 */
+    @GetMapping("/agents/{id}/available-skills")
+    @RequirePermission(dynamic = true)
+    @Operation(summary = "查询本轮可选技能")
+    public R<List<AgentSkillChoiceVO>> availableSkills(@PathVariable long id,
+            @RequestParam(required = false) String sessionId) {
+        return R.ok(recovery.skills(id, admin(), sessionId));
+    }
+
     @PostMapping("/agents/{id}/preflight")
     @RequirePermission(dynamic=true)
     @Operation(summary="预检技能与运行环境")

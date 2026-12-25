@@ -42,6 +42,10 @@ public class AgentSkillDO extends IceeBootDO {
             updateStrategy = FieldStrategy.ALWAYS)
     private String content;
 
+    @Schema(description = "技能当前归档编号")
+    @TableField(exist = false)
+    private Integer revision;
+
     @Schema(description = "Skill 资源 JSON")
     @TableField(
             value = "resources_json",

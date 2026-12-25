@@ -30,6 +30,8 @@ public interface IAgentConfigurationService {
     AgentView saveAgent(AgentSpec agent);
 
     ReleaseView publish(long id, String user);
+    /** 在指定正式快照上单独更新技能或主模型。 */
+    ReleaseView publishChange(long id, String expectedReleaseId, Capability skill, Long modelId, String user);
     PublishedAgent preview(long id);
     ReleaseView rollback(long id,String releaseId,String user);
 }

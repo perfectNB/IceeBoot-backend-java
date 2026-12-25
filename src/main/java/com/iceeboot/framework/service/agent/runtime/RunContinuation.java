@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentMap;
  * @author CodeIcee
  */
 public final class RunContinuation {
+    public ConcurrentMap<String, RunPlan> plans = new ConcurrentHashMap<>();
     public String questionId;
     public String releaseId;
     public String traceId;

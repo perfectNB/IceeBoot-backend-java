@@ -23,6 +23,7 @@ public class AgentSecretRotationServiceImpl implements IAgentSecretRotationServi
     private final AgentProperties properties;
     private final ObjectMapper json;
 
+    /** 持锁轮换业务配置、知识库原件、发布快照、签名密钥及记忆的存储密文。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AgentSecretRotationVO rotate() {
@@ -44,12 +45,21 @@ public class AgentSecretRotationServiceImpl implements IAgentSecretRotationServi
             mapper.updateKnowledgeSecret(row.getId(), values(row.getHeadersJson()));
             updated++;
         }
+        for (long documentId : mapper.lockKnowledgeSources()) {
+            String original = mapper.knowledgeSource(documentId);
+            mapper.updateKnowledgeSource(documentId, secrets.reencrypt(original));
+            updated++;
+        }
         for (var row : mapper.lockDefinitionSecrets()) {
             mapper.updateDefinitionSecret(row.getId(), values(row.getEnvironmentJson()));
             updated++;
         }
         for (var row : mapper.lockReleaseSecrets()) {
             mapper.updateReleaseSecret(row.getId(), snapshot(row.getSnapshotJson()));
+            updated++;
+        }
+        for (var row : mapper.lockEventSecrets()) {
+            mapper.updateEventSecret(row.agentId(), secrets.reencrypt(row.secretCipher()));
             updated++;
         }
         updated += rotateMemory();

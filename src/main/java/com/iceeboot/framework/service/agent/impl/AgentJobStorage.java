@@ -85,6 +85,13 @@ public class AgentJobStorage {
                                         queued_at,request_cipher,queue_ticket)
                 SELECT ?,?,?,?,?,?,'QUEUED',CURRENT_TIMESTAMP(3),?,ticket FROM t_agent_queue_gate WHERE id=1
                 """, id, user, code, pending.input().sessionId(), request, fingerprint, encrypted);
+        // 同事务为首次入队的业务事件、SDK 与控制台任务固定订阅版本，幂等重试沿用原订阅。
+        database.update("""
+                INSERT INTO t_agent_event_run(run_id,agent_id,event_name,revision,webhook,notice_types)
+                SELECT ?,b.agent_id,b.event_name,b.revision,b.webhook_url<>'',b.notice_types
+                FROM t_agent_event_binding b JOIN t_agent_definition a ON b.agent_id=a.id
+                WHERE a.code=? AND a.del_flag=0 AND b.enabled=TRUE AND b.notice_types<>''
+                """, id, code);
         return require(user, code, id);
     }
 

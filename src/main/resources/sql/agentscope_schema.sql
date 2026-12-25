@@ -512,3 +512,54 @@ CREATE TABLE IF NOT EXISTS t_agent_interaction (
 );
 
 ALTER TABLE t_agent_model ADD COLUMN vision_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE t_agent_definition ADD COLUMN knowledge_search_json TEXT;
+ALTER TABLE t_agent_knowledge_document ADD COLUMN source_cipher LONGTEXT;
+
+CREATE TABLE IF NOT EXISTS t_agent_skill_version (
+    skill_id BIGINT NOT NULL,
+    version INT NOT NULL,
+    snapshot_json LONGTEXT NOT NULL,
+    github_json TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (skill_id, version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS t_agent_event_binding (
+    agent_id BIGINT PRIMARY KEY,
+    event_name VARCHAR(80) NOT NULL,
+    notice_types VARCHAR(64) NOT NULL DEFAULT 'WAITING_HUMAN,ARTIFACT,FINISHED',
+    enabled BOOLEAN NOT NULL,
+    webhook_url VARCHAR(512) NOT NULL,
+    secret_cipher TEXT NOT NULL,
+    revision VARCHAR(36) NOT NULL,
+    UNIQUE KEY uk_agent_event_name(event_name)
+);
+CREATE TABLE IF NOT EXISTS t_agent_event_run (
+    run_id VARCHAR(36) PRIMARY KEY,
+    agent_id BIGINT NOT NULL,
+    event_name VARCHAR(80) NOT NULL,
+    notice_types VARCHAR(64) NOT NULL DEFAULT 'WAITING_HUMAN,ARTIFACT,FINISHED',
+    revision VARCHAR(36) NOT NULL,
+    webhook BOOLEAN NOT NULL,
+    closed BOOLEAN NOT NULL DEFAULT FALSE,
+    KEY idx_agent_event_pending(closed,run_id)
+);
+CREATE TABLE IF NOT EXISTS t_agent_event_delivery (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    agent_id BIGINT NOT NULL,
+    run_id VARCHAR(36) NOT NULL,
+    channel VARCHAR(12) NOT NULL,
+    event_type VARCHAR(24) NOT NULL,
+    reference_id VARCHAR(64) NOT NULL,
+    run_status VARCHAR(24) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    attempts INT NOT NULL DEFAULT 0,
+    failures INT NOT NULL DEFAULT 0,
+    next_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    detail VARCHAR(80) NOT NULL DEFAULT '',
+    UNIQUE KEY uk_agent_event_notice(run_id,channel,event_type,reference_id),
+    KEY idx_agent_event_dispatch(status,next_at),
+    KEY idx_agent_event_history(agent_id,id)
+);

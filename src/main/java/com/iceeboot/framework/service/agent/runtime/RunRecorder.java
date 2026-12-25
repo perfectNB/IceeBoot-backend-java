@@ -52,6 +52,46 @@ public final class RunRecorder implements MiddlewareBase {
     private long interactionTimeoutMillis;
     private HumanInteractionGate interactionGate;
 
+    RunPlan plan = new RunPlan();
+    private RunRecorder parentRecorder;
+
+    /** 续接保留原附件顺序，引用文件仍须通过当前会话归属校验。 */
+    public List<String> turnAttachments() {
+        return plan.attachmentIds;
+    }
+
+    /** 验证本轮技能并在用户明确要求时读取最近一次中断的计划。 */
+    public void prepareTurn(InvokeRequest request, com.iceeboot.framework.service.agent.IAgentConversationService conversations,
+                            String session) {
+        String source = request.continuePlanRunId();
+        if (source != null && !source.isBlank() && !resuming) {
+            var agent = snapshot.agent();
+            var messages = conversations.messages(agent.id(), caller.userId(), session, Long.MAX_VALUE);
+            if (!agent.planMode() || messages.isEmpty() || !source.equals(messages.getLast().getRunId())
+                    || !"assistant".equals(messages.getLast().getRole())
+                    || !Set.of("FAILED", "CANCELLED", "TIMED_OUT", "INTERRUPTED").contains(messages.getLast().getStatus())) {
+                throw new IceeBootException(ResponseMessage.Agent.PLAN_UNAVAILABLE);
+            }
+            plan.load(source, conversations.progress(agent.id(), caller.userId(), session, source));
+        }
+        if (plan.sourceRunId == null) {
+            if (request.attachmentIds() != null) plan.attachmentIds = List.copyOf(request.attachmentIds());
+            plan.select(snapshot, request.skillCodes());
+        } else {
+            if ((request.attachmentIds() != null && !request.attachmentIds().isEmpty())
+                    || (request.skillCodes() != null && !request.skillCodes().isEmpty())) {
+                throw new IceeBootException(ResponseMessage.Agent.PLAN_UNAVAILABLE);
+            }
+            plan.select(snapshot, null);
+        }
+    }
+
+    /** 当前调用独享选定技能和计划，不污染同一会话的下一轮。 */
+    @Override
+    public Mono<String> onSystemPrompt(Agent agent, RuntimeContext context, String currentPrompt) {
+        return Mono.just(Objects.toString(currentPrompt, "") + plan.prompt(snapshot));
+    }
+
     private RunContinuation continuation;
     private boolean resuming;
     private boolean pendingResume;
@@ -81,6 +121,7 @@ public final class RunRecorder implements MiddlewareBase {
         resuming = true;
         pendingResume = true;
         started.set(true);
+        plan = continuation.plans.getOrDefault(id, new RunPlan());
         modelRound.set(continuation.rounds.getOrDefault(id, 0));
     }
 
@@ -194,6 +235,9 @@ public final class RunRecorder implements MiddlewareBase {
 
     public void progress(AgentProgressType type, String title, String text, String callId, String tool, String status) {
         synchronized (sequence) {
+            if (type == AgentProgressType.ARTIFACT && "SUCCEEDED".equals(status)) {
+                for (RunRecorder actor = this; actor != null; actor = actor.parentRecorder) actor.plan.files.add(text);
+            }
             if (progressClosed || eventStreamClosed.get()) return;
             progress.accept(new AgentProgress(sequence.incrementAndGet(), type, rootId, id, parentId,
                     snapshot.agent().code(), title, text, callId, tool, status, System.currentTimeMillis()));
@@ -222,7 +266,13 @@ public final class RunRecorder implements MiddlewareBase {
                 progress(AgentProgressType.TOOL_STARTED, title + " · " + call.getName(),
                         com.iceeboot.framework.service.agent.support.AgentProgressPreview.input(call.getInput()), call.getId(), call.getName(), "RUNNING");
             }
-            return runBudget.enforceSandbox(snapshot, input.toolCalls(), Flux.defer(() -> next.apply(input)));
+            return runBudget.enforceSandbox(snapshot, input.toolCalls(), Flux.defer(() -> next.apply(input)))
+                    .doOnNext(event -> {
+                        if (event instanceof ToolResultEndEvent result && "todo_write".equals(result.getToolCallName())
+                                && result.getState() == ToolResultState.SUCCESS && snapshot.agent().planMode()) {
+                            plan.update(context, snapshot.agent().code(), this);
+                        }
+                    });
         });
     }
 
@@ -268,6 +318,9 @@ public final class RunRecorder implements MiddlewareBase {
                         result.getToolCallId(), result.getToolCallName(), "WARNING");
             }
             var output = toolOutputs.remove(result.getToolCallId());
+            if ("search_knowledge".equals(result.getToolCallName()) && result.getState() == ToolResultState.SUCCESS) {
+                plan.sources(output);
+            }
             if ("ask_human".equals(result.getToolCallName())) output = new StringBuilder("用户答复已处理");
             progress(AgentProgressType.TOOL_FINISHED, (result.getState().name().equals("DENIED") ? "工具被拒绝 · " : result.getState().name().equals("ERROR") ? "工具执行失败 · " : "工具返回 · ") + result.getToolCallName(),
                     com.iceeboot.framework.service.agent.support.AgentProgressPreview.text(output == null ? "" : output.toString()),
@@ -373,6 +426,7 @@ public final class RunRecorder implements MiddlewareBase {
         String resumedId = null;
         if (continuation != null && callId != null) resumedId = continuation.children.remove(id + "/" + callId);
         RunRecorder result = new RunRecorder(rootId, id, child, childCaller, store, runBudget, acquireQuota, traceId, resumedId);
+        result.parentRecorder = this;
         result.continuation = continuation;
         if (resumedId != null) result.resumeActor();
         result.limits = limits;
@@ -435,6 +489,7 @@ public final class RunRecorder implements MiddlewareBase {
                 for(String key:List.copyOf(stages.keySet())) endStage(key,status);
                 for(String key:List.copyOf(reasoning.keySet())) completeReasoning(key,status);
                 if (!status.equals("SUCCEEDED") && output.isEmpty()) output = partialOutput();
+                plan.clock(false, this);
                 store.finishRun(id, status, output, error);
                 successful = "SUCCEEDED".equals(status);
                 progress(AgentProgressType.AGENT_FINISHED, snapshot.agent().name() + (status.equals("SUCCEEDED") ? " · 处理完成" : " · " + error),
@@ -602,6 +657,10 @@ public final class RunRecorder implements MiddlewareBase {
         return Flux.defer(
                 () -> {
                     start(input.msgs());
+                    if (!resuming && !plan.selected.isEmpty()) {
+                        progress(AgentProgressType.SKILLS, "本轮指定技能", store.json(plan.selected), "", "", "SUCCEEDED");
+                    }
+                    plan.clock(true, this);
                     return next.apply(input)
                             .doOnNext(
                                     event -> {
@@ -616,11 +675,14 @@ public final class RunRecorder implements MiddlewareBase {
                                             if (continuation != null && !continuation.pending.isEmpty()
                                                     && (reason == GenerateReason.PERMISSION_ASKING || reason == GenerateReason.TOOL_SUSPENDED)) {
                                                 suspended = true;
+                                                plan.clock(false, this);
+                                                continuation.plans.put(id, plan);
                                                 continuation.rounds.put(id, modelRound.get());
                                                 return;
                                             }
                                             output = text(result.getResult());
                                             validate(output);
+                                            plan.validate(snapshot.agent().runLimits(), output);
                                         }
                                     })
                             .doOnComplete(() -> {

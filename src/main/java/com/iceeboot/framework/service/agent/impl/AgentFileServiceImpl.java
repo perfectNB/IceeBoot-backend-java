@@ -80,6 +80,24 @@ public class AgentFileServiceImpl implements IAgentFileService {
         AttachmentInput.validateUpload(release, name, content);
         return save(agent,user,session,name,content,AgentFileKind.ATTACHMENT);
     }
+    /** 只返回本次任务关联的输出，不能用其他轮次的文件编号下载。 */
+    @Override
+    public List<AgentFileVO> artifacts(String code, String user, String session, String run) {
+        long agent = store.agentByCode(code).draft().id();
+        conversations.require(agent, user, session);
+        return mapper.outputs(agent, user, session, run).stream().map(AgentFileServiceImpl::view).toList();
+    }
+
+    /** 文件数据在确认所属会话、任务和输出用途后才从分块表读取。 */
+    @Override
+    public AgentFileContent downloadArtifact(String code, String user, String session, String run, String file) {
+        long agent = store.agentByCode(code).draft().id();
+        conversations.require(agent, user, session);
+        var output = mapper.outputs(agent, user, session, run).stream().filter(row -> row.getId().equals(file))
+                .findFirst().orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.FILE_NOT_FOUND));
+        return content(output);
+    }
+
     @Override
     public AgentFileContent download(long agent,String user,String session,String id) {
         conversations.require(agent,user,session);

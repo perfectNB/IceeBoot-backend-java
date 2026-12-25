@@ -4,6 +4,8 @@ import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.dto.create.agent.*;
 import com.iceeboot.framework.service.agent.*;
+import com.iceeboot.framework.mapper.agent.AgentSkillMapper;
+import com.iceeboot.framework.model.agent.AgentSkillOrigin;
 import com.iceeboot.framework.service.agent.support.*;
 import com.iceeboot.framework.vo.agent.*;
 import jakarta.validation.Validation;
@@ -18,6 +20,8 @@ public class AgentSkillImportServiceImpl implements IAgentSkillImportService {
     private final SkillArchiveParser parser;
     private final GithubSkillSource github;
     private final IAgentSkillService skills;
+    private final AgentSkillMapper skillMapper;
+    private final AgentJsonCodec codec;
 
     @Override
     public AgentSkillImportPreviewVO previewArchive(AgentSkillArchiveDTO request) {
@@ -35,6 +39,7 @@ public class AgentSkillImportServiceImpl implements IAgentSkillImportService {
         var archive=github.download(request);
         return parser.parse(archive.bytes(),"github.zip",archive.directory(),true);
     }
+    /** 确认导入并在同一事务中记录首版来源，不再次请求远程仓库。 */
     @Override
     @Transactional(rollbackFor=Exception.class)
     public List<AgentSkillVO> commit(AgentSkillImportDTO request) {
@@ -58,7 +63,23 @@ public class AgentSkillImportServiceImpl implements IAgentSkillImportService {
             if(total>SkillArchiveParser.MAX_EXPANDED_BYTES) throw new IceeBootException(ResponseMessage.Agent.SKILL_IMPORT_LIMIT);
         }
         List<AgentSkillVO> result=new ArrayList<>();
-        for(var skill:request.getSkills()) result.add(skills.addResource(skill));
+        AgentSkillGithubDTO source = request.getGithub();
+        if (source != null) github.resolve(source);
+        for (var skill : request.getSkills()) {
+            var saved = skills.addResource(skill);
+            if (source != null) {
+                if (request.getSourcePaths() == null || !request.getSourcePaths().containsKey(skill.getCode())) {
+                    throw new IceeBootException(ResponseMessage.Agent.SKILL_SOURCE_MISSING);
+                }
+                String location = request.getSourcePaths().get(skill.getCode());
+                if (!".".equals(location)) SkillArchiveParser.safePath(location);
+                var origin = new AgentSkillOrigin(source.getUrl().trim(), source.getRef(), source.getPath(), location);
+                if (skillMapper.attachSource(saved.getId(), codec.json(origin)) != 1) {
+                    throw new IceeBootException(ResponseMessage.Agent.RESOURCE_DETAIL_SAVE_FAILED);
+                }
+            }
+            result.add(saved);
+        }
         return result;
     }
 }

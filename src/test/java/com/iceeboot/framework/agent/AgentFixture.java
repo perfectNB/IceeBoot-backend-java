@@ -150,7 +150,8 @@ class AgentFixture {
         secrets = new AgentSecrets(properties);
         var configTarget =
                 new com.iceeboot.framework.service.agent.impl.AgentConfigurationServiceImpl(
-                        store, secrets, memorySettings());
+                        store, secrets, memorySettings(),
+                        new com.iceeboot.framework.service.agent.impl.AgentKnowledgeDocumentServiceImpl(jdbc, secrets));
         var configProxy = new org.springframework.aop.framework.ProxyFactory(configTarget);
         configProxy.addAdvice(
                 new org.springframework.transaction.interceptor.TransactionInterceptor(
@@ -239,10 +240,13 @@ class AgentFixture {
         return service;
     }
 
+    /** 真实导入服务与首版来源共享事务。 */
     com.iceeboot.framework.service.agent.IAgentSkillImportService skillImports() {
         return transactional(new com.iceeboot.framework.service.agent.impl.AgentSkillImportServiceImpl(
                 new com.iceeboot.framework.service.agent.support.SkillArchiveParser(),
-                new com.iceeboot.framework.service.agent.support.GithubSkillSource(),skillsService()),
+                new com.iceeboot.framework.service.agent.support.GithubSkillSource(), skillsService(),
+                mapper(com.iceeboot.framework.mapper.agent.AgentSkillMapper.class),
+                new com.iceeboot.framework.service.agent.support.AgentJsonCodec(json)),
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
     }
 

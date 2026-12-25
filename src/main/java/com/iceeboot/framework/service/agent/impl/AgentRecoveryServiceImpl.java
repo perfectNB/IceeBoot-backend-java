@@ -11,6 +11,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.*;
+import com.iceeboot.framework.vo.agent.AgentSkillChoiceVO;
+import com.iceeboot.framework.enums.agent.CapabilityKind;
 
 /** 重试创建独立会话，固定原发布版本；只带可见文本和附件，不复制待执行工具或自动重放副作用。 */
 @Service
@@ -24,6 +26,19 @@ public class AgentRecoveryServiceImpl implements IAgentRecoveryService {
     private final ObjectMapper json;
     static final String RECOVERY_PREFIX = "这是用户确认后重新发起的任务。";
     private record ContextMessage(String role,String content) {}
+    /** 未开始的会话取当前正式版，旧会话按实际归属读取固定版本。 */
+    @Override
+    public List<AgentSkillChoiceVO> skills(long agent, String user, String session) {
+        var releaseId = store.agent(agent).activeReleaseId();
+        if (session != null && !session.isBlank()) releaseId = conversations.require(agent, user, session).getReleaseId();
+        if (releaseId == null || releaseId.isBlank()) return List.of();
+        var release = store.release(releaseId);
+        if (!release.agent().enabled()) return List.of();
+        return release.capabilities().stream()
+                .filter(item -> item.kind() == CapabilityKind.SKILL && item.enabled())
+                .map(item -> new AgentSkillChoiceVO(item.code(), item.name())).toList();
+    }
+
     @Override @Transactional
     public AgentRecoveryVO prepare(long agent,String user,String session,String run) {
         var source=conversations.require(agent,user,session);

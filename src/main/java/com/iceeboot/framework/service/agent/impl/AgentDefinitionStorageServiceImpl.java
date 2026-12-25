@@ -52,7 +52,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
                 .orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.AGENT_NOT_FOUND));
     }
 
-    /** 保存草稿及其人工协作规则，不影响已发布的版本。 */
+    /** 保存草稿及其人工协作和知识库规则，不影响已发布的版本。 */
     @Override
     public long saveAgent(AgentSpec a) {
         AgentDefinitionDO row = new AgentDefinitionDO();
@@ -72,6 +72,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
         row.setAskHumanEnabled(a.askHumanEnabled());
         row.setConfirmToolsJson(codec.json(a.confirmTools()));
         row.setRunLimitsJson(codec.json(a.runLimits()));
+        row.setKnowledgeSearchJson(codec.json(a.knowledgeSearch()));
         row.setOutputFormat(a.outputFormat().name());
         row.setOutputSchemaJson(codec.json(a.outputSchema()));
         row.setGenerationJson(codec.json(a.generation()));
@@ -94,7 +95,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
         return row.getId();
     }
 
-    /** 从草稿恢复能力与确认规则，兼容未配置的旧记录。 */
+    /** 从草稿恢复能力、确认和检索规则，兼容未配置的旧记录。 */
     private AgentView view(AgentDefinitionDO r) {
         AgentSpec draft =
                 new AgentSpec(
@@ -122,14 +123,18 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
                         codec.map(r.getEnvironmentJson(), String.class),
                         Boolean.TRUE.equals(r.getAskHumanEnabled()),
                         codec.list(r.getConfirmToolsJson(), String.class),
-                        codec.read(r.getRunLimitsJson(), AgentRunLimits.class));
+                        codec.read(r.getRunLimitsJson(), AgentRunLimits.class),
+                        codec.read(r.getKnowledgeSearchJson(), AgentKnowledgeSearch.class));
         return new AgentView(draft, r.getActiveReleaseId(), r.getActiveVersion(), r.getCallCount(),
                 r.getTotalInputTokens(), r.getTotalOutputTokens(), r.getTotalCachedTokens());
     }
 
+    /** 智能体与事件绑定在同一事务内移除，历史通知不再发出。 */
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public void deleteAgent(long id) {
         agents.deleteById(id);
+        agents.deleteEventBinding(id);
     }
 
     @Override

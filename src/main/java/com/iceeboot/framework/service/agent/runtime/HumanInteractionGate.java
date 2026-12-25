@@ -46,6 +46,7 @@ final class HumanInteractionGate extends ToolBase {
         this.asking = agent.agent().askHumanEnabled();
         this.agentCode = agent.agent().code();
         protectedNames.addAll(agent.agent().confirmTools());
+        protectedNames.addAll(recorder.plan.confirmAgain);
         if (protectedNames.contains("*")) {
             protectedNames.addAll(available);
             if (agent.agent().sandboxEnabled()) {

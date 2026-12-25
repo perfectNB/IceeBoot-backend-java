@@ -9,6 +9,14 @@ import java.util.List;
 /** 轮换专用 Mapper：覆盖历史记录，持有行锁，禁止写入无关业务字段。 */
 @Mapper
 public interface AgentSecretMapper {
+    /** 轮换签名密钥的存储密文，保持事件版本和原始签名密钥不变。 */
+    @Select("SELECT agent_id,event_name,enabled,webhook_url,secret_cipher,revision,notice_types FROM t_agent_event_binding WHERE secret_cipher<>'' ORDER BY agent_id FOR UPDATE")
+    List<AgentEventBindingDO> lockEventSecrets();
+
+    /** 仅更新持锁的密文字段。 */
+    @Update("UPDATE t_agent_event_binding SET secret_cipher=#{value} WHERE agent_id=#{id}")
+    int updateEventSecret(@Param("id") Long id, @Param("value") String value);
+
     @Select("SELECT id,api_key FROM t_agent_model ORDER BY id FOR UPDATE")
     List<AgentModelDO> lockModelSecrets();
 
@@ -32,6 +40,18 @@ public interface AgentSecretMapper {
 
     @Update("UPDATE t_agent_knowledge SET headers_json=#{value} WHERE id=#{id}")
     int updateKnowledgeSecret(@Param("id") Long id, @Param("value") String value);
+
+    /** 先取要轮换的文档编号，避免把所有二进制原件密文同时读入内存。 */
+    @Select("SELECT id FROM t_agent_knowledge_document WHERE source_cipher IS NOT NULL ORDER BY id FOR UPDATE")
+    List<Long> lockKnowledgeSources();
+
+    /** 持锁后仅解密当前一份文档的原件。 */
+    @Select("SELECT source_cipher FROM t_agent_knowledge_document WHERE id=#{id} FOR UPDATE")
+    String knowledgeSource(long id);
+
+    /** 只更新原件密文，文档内容、分片和用户可见更新时间保持不变。 */
+    @Update("UPDATE t_agent_knowledge_document SET source_cipher=#{value} WHERE id=#{id}")
+    void updateKnowledgeSource(@Param("id") long id, @Param("value") String value);
 
     @Select("SELECT id,environment_json FROM t_agent_definition ORDER BY id FOR UPDATE")
     List<AgentDefinitionDO> lockDefinitionSecrets();

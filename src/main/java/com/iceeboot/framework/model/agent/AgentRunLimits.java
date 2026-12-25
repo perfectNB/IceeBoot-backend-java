@@ -16,7 +16,11 @@ public record AgentRunLimits(
         Integer maxTotalTokens,
         BigDecimal maxCost,
         BigDecimal maxDailyCost,
-        Integer maxSandboxSeconds) {
+        Integer maxSandboxSeconds,
+        java.util.List<String> requiredFiles,
+        Boolean requirePlan,
+        Boolean requireCitation,
+        String reviewCriteria) {
     /** 只有配置费用预算时才强制校验所有会参与计费的连接单价。 */
     public boolean limitsCost() {
         if (maxCost != null && maxCost.signum() > 0) return true;

@@ -8,4 +8,4 @@ import java.time.LocalDateTime;
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AgentKnowledgeDocumentVO(long id, String name, int characterCount, int chunkCount,
-        LocalDateTime updatedAt, String content) {}
+        LocalDateTime updatedAt, String content, boolean hasSource) {}

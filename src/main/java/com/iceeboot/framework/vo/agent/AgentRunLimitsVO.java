@@ -28,4 +28,10 @@ public record AgentRunLimitsVO(
         @Schema(description = "单用户本智能体每日费用上限（元，UTC）")
         BigDecimal maxDailyCost,
         @Schema(description = "沙箱工具累计执行上限（秒）")
-        Integer maxSandboxSeconds) {}
+        Integer maxSandboxSeconds,
+        @Schema(description = "必须交付的文件扩展名")
+        java.util.List<String> requiredFiles,
+        @Schema(description = "必须完成计划") Boolean requirePlan,
+        @Schema(description = "必须有可核实的本地知识库引用") Boolean requireCitation,
+        @Schema(description = "自检要求，填写后对最终文本进行一次无工具复核")
+        String reviewCriteria) {}

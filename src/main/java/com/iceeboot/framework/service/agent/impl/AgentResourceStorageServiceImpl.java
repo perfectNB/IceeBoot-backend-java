@@ -45,6 +45,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
         return capabilities(null);
     }
 
+    /** 按能力类别批量加载明细和技能版本。 */
     @Override
     public List<Capability> capabilities(CapabilityKind kind) {
         List<AgentCapabilityDO> registry =
@@ -63,7 +64,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                         .map(AgentCapabilityDO::getId)
                         .toList();
         if (!skillsIds.isEmpty())
-            skills.selectBatchIds(skillsIds).forEach(r -> result.put(r.getId(), skill(r)));
+            skills.withVersions(skillsIds).forEach(r -> result.put(r.getId(), skill(r)));
         List<Long> toolsIds =
                 registry.stream()
                         .filter(r -> "TOOL".equals(r.getKind()))
@@ -104,6 +105,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 .toList();
     }
 
+    /** 读取发布或编辑的能力，技能携带对应的归档编号。 */
     @Override
     public Capability capability(long id) {
         AgentCapabilityDO registry =
@@ -112,7 +114,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
             case SKILL ->
                     skill(
                             required(
-                                    skills.selectById(id),
+                                    skills.withVersions(List.of(id)).stream().findFirst().orElse(null),
                                     ResponseMessage.Agent.RESOURCE_DETAIL_NOT_FOUND));
             case TOOL ->
                     tool(
@@ -167,7 +169,23 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 row.setContent(c.skill().content());
                 row.setResourcesJson(codec.json(c.skill().resources()));
                 row.setToolIdsJson(codec.json(c.skill().toolIds()));
+                int version = 1;
+                if (c.id() != null) {
+                    var old = required(skills.lockSkill(id), ResponseMessage.Agent.SKILL_VERSION_MISSING);
+                    Integer previous = skills.latestVersion(id);
+                    boolean unchanged = skill(old).equals(skill(row));
+                    if (previous == null) {
+                        old.setRevision(1);
+                        skills.appendVersion(id, 1, codec.json(skill(old)));
+                        previous = 1;
+                    }
+                    if (unchanged) return id;
+                    version = previous + 1;
+                }
+                row.setRevision(version);
                 saveDetail(skills, row, c.id() == null);
+                changed(skills.appendVersion(id, version, codec.json(skill(row))),
+                        ResponseMessage.Agent.RESOURCE_DETAIL_SAVE_FAILED);
             }
             case TOOL -> {
                 AgentToolDO row = new AgentToolDO();
@@ -258,6 +276,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
         capabilities.deleteById(id);
     }
 
+    /** 发布快照记录实际使用的技能版本，旧数据在首次修改前对应第一版。 */
     private Capability skill(AgentSkillDO r) {
         return new Capability(
                 r.getId(),
@@ -269,7 +288,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 new SkillConfig(
                         r.getContent(),
                         codec.map(r.getResourcesJson(), String.class),
-                        codec.list(r.getToolIdsJson(), Long.class)),
+                        codec.list(r.getToolIdsJson(), Long.class), r.getRevision()),
                 null,
                 null,
                 null);

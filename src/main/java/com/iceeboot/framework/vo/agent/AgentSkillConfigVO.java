@@ -18,6 +18,9 @@ public class AgentSkillConfigVO {
     @Schema(description = "技能正文")
     private String content;
 
+    @Schema(description = "技能库版本")
+    private Integer revision;
+
     @Schema(description = "技能资源内容")
     private Map<String, String> resources;
 

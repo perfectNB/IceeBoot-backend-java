@@ -74,6 +74,10 @@ public class AgentDefinitionDTO {
     @Valid
     private AgentRunLimitsDTO runLimits;
 
+    @Schema(description = "统一检索选项，未指定时按库分别提供工具")
+    @Valid
+    private AgentKnowledgeSearchOptionsDTO knowledgeSearch;
+
     @Schema(description = "输出格式")
     @NotNull
     private OutputFormat outputFormat;

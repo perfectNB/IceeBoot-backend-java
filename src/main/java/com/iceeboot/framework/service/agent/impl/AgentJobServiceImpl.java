@@ -40,7 +40,8 @@ public class AgentJobServiceImpl implements IAgentJobService {
         String id = UUID.randomUUID().toString();
         String session = request.sessionId();
         if (session == null || session.isBlank()) session = UUID.randomUUID().toString();
-        var input = new InvokeRequest(request.input(), session, request.attachmentIds());
+        var input = new InvokeRequest(request.input(), session, request.attachmentIds(),
+                request.skillCodes(), request.continuePlanRunId());
         var pending = new AgentJobStorage.Pending(input, access.fingerprint(caller));
         var receipt = jobs.enqueue(id, caller.userId(), code, requestId, fingerprint, pending, properties.getMaxQueuedJobs());
         worker.wake();

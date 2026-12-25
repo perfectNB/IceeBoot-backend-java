@@ -81,6 +81,10 @@ public class AgentDefinitionDO extends IceeBootDO {
     @TableField(value = "run_limits_json", updateStrategy = FieldStrategy.ALWAYS)
     private String runLimitsJson;
 
+    @Schema(description = "本地库统一检索与授权范围")
+    @TableField(value = "knowledge_search_json", updateStrategy = FieldStrategy.ALWAYS)
+    private String knowledgeSearchJson;
+
     @Schema(description = "输出格式")
     @TableField(value = "output_format", updateStrategy = FieldStrategy.ALWAYS)
     private String outputFormat;

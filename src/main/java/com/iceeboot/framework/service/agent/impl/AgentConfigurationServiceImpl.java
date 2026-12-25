@@ -29,8 +29,12 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     private final AgentSecrets secrets;
 
     private final MemorySettingsService memory;
+    private final IAgentKnowledgeDocumentService knowledgeDocuments;
+
+    /** 注入本地库服务，发布和预检时核对文档归属。 */
     public AgentConfigurationServiceImpl(IAgentPersistenceService store, AgentSecrets secrets,
-            MemorySettingsService memory) {
+            MemorySettingsService memory, IAgentKnowledgeDocumentService knowledgeDocuments) {
+        this.knowledgeDocuments = knowledgeDocuments;
         this.memory = memory;
         this.store = store;
         this.secrets = secrets;
@@ -303,7 +307,9 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                         tool,
                         mcp,
                         sandbox);
-        return mask(AgentModelConverter.withId(saved, store.saveCapability(saved)));
+        long savedId = store.saveCapability(saved);
+        if (saved.kind() == CapabilityKind.SKILL) return store.capability(savedId);
+        return mask(AgentModelConverter.withId(saved, savedId));
     }
 
     @Override
@@ -320,6 +326,16 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     @Override
     public AgentView saveAgent(AgentSpec a) {
         var limits = a.runLimits();
+        if (limits != null) {
+            if (Boolean.TRUE.equals(limits.requirePlan())) require(a.planMode(), ResponseMessage.Agent.CHECK_PLAN_CONFIG);
+            if (Boolean.TRUE.equals(limits.requireCitation())) require(a.knowledgeSearch() != null, ResponseMessage.Agent.CHECK_PLAN_CONFIG);
+            if (limits.requiredFiles() != null && !limits.requiredFiles().isEmpty()) {
+                require(a.sandboxEnabled(), ResponseMessage.Agent.CHECK_PLAN_CONFIG);
+            }
+            if (limits.reviewCriteria() != null && !limits.reviewCriteria().isBlank()) {
+                require(a.outputFormat() != OutputFormat.JSON_SCHEMA, ResponseMessage.Agent.CHECK_PLAN_CONFIG);
+            }
+        }
         if (limits != null && limits.repeatWarn() != null && limits.repeatStop() != null
                 && limits.repeatWarn() > 0 && limits.repeatStop() > 0) {
             require(limits.repeatWarn() < limits.repeatStop(), ResponseMessage.Agent.REPEAT_THRESHOLDS_INVALID);
@@ -372,6 +388,89 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         return store.releases(id).stream().filter(r -> r.id().equals(nextId)).findFirst().orElseThrow();
     }
 
+    /** 基于锁定的正式版本只替换选中项，草稿、子版本、模型密钥和记忆规则保持原值。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ReleaseView publishChange(long id, String expectedReleaseId, Capability skill, Long modelId, String user) {
+        require((skill == null) != (modelId == null), ResponseMessage.Agent.REQUEST_INVALID);
+        store.lockAgent(id);
+        String active = store.agent(id).activeReleaseId();
+        require(active != null && !active.isBlank(), ResponseMessage.Agent.AGENT_NOT_PUBLISHED);
+        require(active.equals(expectedReleaseId), ResponseMessage.Agent.RELEASE_STALE);
+        PublishedAgent previous = store.release(active);
+        require(Objects.equals(previous.agent().id(), id), ResponseMessage.Agent.RELEASE_AGENT_MISMATCH);
+        AgentSpec spec = previous.agent();
+        ModelConfig primary = previous.model();
+        var capabilities = previous.capabilities();
+        if (skill != null) {
+            capabilities = replaceSkill(previous, skill);
+        } else {
+            primary = store.model(modelId);
+            require(primary.enabled(), ResponseMessage.Agent.MODEL_DISABLED);
+            require(!primary.equals(previous.model()), ResponseMessage.Agent.RELEASE_UNCHANGED);
+            if (previous.fallbackModel() != null) validateFallback(primary, previous.fallbackModel());
+            spec = spec.withModelConfigId(modelId);
+        }
+        String nextId = UUID.randomUUID().toString();
+        var next = new PublishedAgent(nextId, store.nextVersion(id), spec, primary, capabilities, previous.children(),
+                previous.memoryRules(), previous.fallbackModel());
+        validateTree(next, new HashSet<>(), 0);
+        validateReleasedBindings(next);
+        if (spec.runLimits() != null && spec.runLimits().limitsCost()) requirePrices(next);
+        store.publish(next, user);
+        return store.releases(id).stream().filter(version -> version.id().equals(nextId)).findFirst().orElseThrow();
+    }
+
+    /** 不允许单项发布扩大工具授权，解绑后移除不再被任何技能或直接授权使用的工具。 */
+    private List<Capability> replaceSkill(PublishedAgent previous, Capability skill) {
+        require(skill.kind() == CapabilityKind.SKILL && skill.enabled()
+                && list(previous.agent().skillIds()).contains(skill.id()), ResponseMessage.Agent.RELEASE_SKILL_NOT_BOUND);
+        var retained = new LinkedHashMap<Long, Capability>();
+        var tools = new HashSet<>(list(previous.agent().toolIds()));
+        for (var item : previous.capabilities()) {
+            if (skill.id().equals(item.id())) {
+                require(item.kind() == CapabilityKind.SKILL && item.code().equals(skill.code()),
+                        ResponseMessage.Agent.CAPABILITY_IDENTITY_IMMUTABLE);
+                require(!item.equals(skill), ResponseMessage.Agent.RELEASE_UNCHANGED);
+                item = skill;
+            }
+            retained.put(item.id(), item);
+            if (item.kind() == CapabilityKind.SKILL) tools.addAll(list(item.skill().toolIds()));
+        }
+        require(retained.containsKey(skill.id()), ResponseMessage.Agent.RELEASE_SKILL_NOT_BOUND);
+        for (Long toolId : tools) {
+            Capability bound = retained.get(toolId);
+            require(bound != null && bound.kind() == CapabilityKind.TOOL, ResponseMessage.Agent.RELEASE_SKILL_EXTRA_TOOL);
+        }
+        retained.values().removeIf(item -> item.kind() == CapabilityKind.TOOL && !tools.contains(item.id()));
+        return List.copyOf(retained.values());
+    }
+
+    /** 复核依赖当前仍然允许使用。配置正文、凭据、工具签名及子智能体沿用原快照。 */
+    private void validateReleasedBindings(PublishedAgent release) {
+        require(store.model(release.model().id()).enabled(), ResponseMessage.Agent.MODEL_DISABLED);
+        if (release.fallbackModel() != null) {
+            require(store.model(release.fallbackModel().id()).enabled(), ResponseMessage.Agent.MODEL_DISABLED);
+        }
+        for (var item : release.capabilities()) {
+            Capability current = store.capability(item.id());
+            require(current.enabled() && item.enabled() && item.kind() == current.kind() && item.code().equals(current.code()),
+                    ResponseMessage.Agent.CAPABILITY_BINDING_INVALID.formatted(item.code()));
+            if (item.kind() == CapabilityKind.MCP) McpToolDirectory.check(item.code(), item.mcp(), secrets);
+            if (item.tool() != null && item.tool().kind() == ToolKind.SCRIPT) {
+                require(release.agent().sandboxEnabled(), ResponseMessage.Agent.TOOL_SCRIPT_REQUIRES_SANDBOX);
+            }
+        }
+        if (release.agent().knowledgeSearch() != null) {
+            validateKnowledge(release.agent().knowledgeSearch(), release.capabilities());
+        }
+        validateConfirmations(release.agent(), release.capabilities(), release.children(), release.model());
+        for (var child : release.children()) {
+            require(store.agent(child.agent().id()).draft().enabled(), ResponseMessage.Agent.AGENT_CHILD_DISABLED);
+            validateReleasedBindings(child);
+        }
+    }
+
     /** 按完整发布快照验证可引用的工具，包含技能附带工具与子智能体。 */
     @Override
     public PublishedAgent preview(long id) {
@@ -394,6 +493,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                         ResponseMessage.Agent.TOOL_CODE_RESERVED);
             }
         }
+        if (a.knowledgeSearch() != null) validateKnowledge(a.knowledgeSearch(), capabilities.values());
         if (a.sandboxEnabled()) {
             require(
                     a.sandboxTemplateId() != null,
@@ -427,6 +527,24 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         return preview;
     }
 
+    /** 发布前核对所有受限文档，不能将缺失的范围退回整库或绕过原工具确认策略。 */
+    private void validateKnowledge(AgentKnowledgeSearch search, Collection<Capability> capabilities) {
+        var local = new HashSet<Long>();
+        for (var capability : capabilities) {
+            if (capability.kind() == CapabilityKind.KNOWLEDGE && capability.tool().kind() == ToolKind.LOCAL) {
+                local.add(capability.id());
+            } else if (capability.kind() == CapabilityKind.TOOL || capability.kind() == CapabilityKind.KNOWLEDGE) {
+                require(!KnowledgeSearchTool.UNIFIED_NAME.equals(capability.code()), ResponseMessage.Agent.TOOL_CODE_RESERVED);
+            }
+        }
+        require(!local.isEmpty() && local.containsAll(search.documentIds().keySet()), ResponseMessage.Agent.KNOWLEDGE_SCOPE_INVALID);
+        for (var scope : search.documentIds().entrySet()) {
+            var available = new HashSet<Long>();
+            for (var item : knowledgeDocuments.list(scope.getKey())) available.add(item.id());
+            require(available.containsAll(scope.getValue()), ResponseMessage.Agent.KNOWLEDGE_SCOPE_INVALID);
+        }
+    }
+
     /** 根任务预算涵盖所有子智能体和兜底模型，发布时就应发现缺失单价。 */
     private void requirePrices(PublishedAgent agent) {
         require(agent.model().inputPricePerMillion() != null && agent.model().outputPricePerMillion() != null,
@@ -444,7 +562,12 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         Set<String> names = new HashSet<>(Set.of("*"));
         for (var capability : capabilities) {
             if (capability.kind() == CapabilityKind.TOOL || capability.kind() == CapabilityKind.KNOWLEDGE) {
-                names.add(capability.code());
+                if (spec.knowledgeSearch() != null && capability.kind() == CapabilityKind.KNOWLEDGE
+                        && capability.tool().kind() == ToolKind.LOCAL) {
+                    names.add(KnowledgeSearchTool.UNIFIED_NAME);
+                } else {
+                    names.add(capability.code());
+                }
             }
             if (capability.kind() == CapabilityKind.MCP) {
                 for (String tool : capability.mcp().allowedTools()) names.add(capability.code() + "__" + tool);
@@ -459,14 +582,20 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         require(names.containsAll(spec.confirmTools()), ResponseMessage.Agent.CONFIRM_TOOLS_INVALID);
     }
 
+    /** 完整发布从草稿指定的连接加载备用模型。 */
     private ModelConfig fallback(AgentSpec spec, ModelConfig primary) {
         if (spec.fallbackModelConfigId() == null) return null;
         var fallback = store.model(spec.fallbackModelConfigId());
+        validateFallback(primary, fallback);
+        return fallback;
+    }
+
+    /** 完整发布和只切换主模型都不得让主备指向同一模型。 */
+    private void validateFallback(ModelConfig primary, ModelConfig fallback) {
         require(!Objects.equals(primary.id(), fallback.id())
                         && !(primary.provider() == fallback.provider() && primary.model().trim().equalsIgnoreCase(fallback.model().trim())),
                 ResponseMessage.Agent.MODEL_FALLBACK_DUPLICATE);
         require(fallback.enabled(), ResponseMessage.Agent.MODEL_DISABLED);
-        return fallback;
     }
 
     private void validateTree(PublishedAgent p, Set<String> path, int depth) {
@@ -621,7 +750,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 v.callCount(), v.totalInputTokens(), v.totalOutputTokens(), v.totalCachedTokens());
     }
 
-    /** 仅替换环境变量，保留完整的交互策略。 */
+    /** 仅替换环境变量，保留完整的交互和检索策略。 */
     private static AgentSpec environment(AgentSpec a, Map<String, String> env) {
         return new AgentSpec(
                 a.id(),
@@ -648,6 +777,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 env,
                 a.askHumanEnabled(),
                 a.confirmTools(),
-                a.runLimits());
+                a.runLimits(),
+                a.knowledgeSearch());
     }
 }

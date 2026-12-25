@@ -2049,5 +2049,96 @@
     "name": "测试连接并发现工具",
     "code": "ai:mcp:discover:api",
     "parentCode": "ai:mcp"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/agents/{id}/available-skills",
+    "name": "查询本轮可选技能",
+    "code": "ai:agent:skills:api",
+    "parentCode": "ai:agent"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/skills/{id}/versions",
+    "name": "查看技能版本和引用",
+    "code": "ai:skill:versions:api",
+    "parentCode": "ai:skill"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/skills/{id}/versions/diff",
+    "name": "比较技能版本",
+    "code": "ai:skill:diff:api",
+    "parentCode": "ai:skill"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/skills/{id}/versions/{version}/rollback",
+    "name": "恢复技能版本",
+    "code": "ai:skill:rollback:api",
+    "parentCode": "ai:skill"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/skills/{id}/github/check",
+    "name": "检查技能来源更新",
+    "code": "ai:skill:github:check:api",
+    "parentCode": "ai:skill"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/agents/{id}/releases/skill",
+    "name": "发布单项技能",
+    "code": "ai:agent:publish:skill:api",
+    "parentCode": "ai:agent"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/agents/{id}/releases/model",
+    "name": "单独切换模型",
+    "code": "ai:agent:publish:model:api",
+    "parentCode": "ai:agent"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/knowledge/{id}/import",
+    "name": "导入知识库文件",
+    "code": "ai:knowledge:import:api",
+    "parentCode": "ai:knowledge"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/agents/{id}/events",
+    "name": "查询智能体事件配置",
+    "code": "ai:event:read:api",
+    "parentCode": "ai:agent"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/agent-console/agents/{id}/events",
+    "name": "保存智能体事件配置",
+    "code": "ai:event:update:api",
+    "parentCode": "ai:agent"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/agents/{id}/events/deliveries",
+    "name": "查询智能体通知记录",
+    "code": "ai:event:deliveries:api",
+    "parentCode": "ai:agent"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/agents/{id}/events/deliveries/{deliveryId}/retry",
+    "name": "重投智能体通知",
+    "code": "ai:event:retry:api",
+    "parentCode": "ai:agent"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/knowledge/{id}/documents/{documentId}/source",
+    "name": "下载知识库原件",
+    "code": "ai:knowledge:source:api",
+    "parentCode": "ai:knowledge"
   }
 ]
