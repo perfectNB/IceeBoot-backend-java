@@ -2,6 +2,7 @@ package com.iceeboot.framework.service.agent.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.iceeboot.common.constant.ResponseMessage;
+import com.iceeboot.framework.service.agent.support.AgentDiagnostics;
 import com.iceeboot.common.enums.ResultCodeEnum;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.enums.agent.*;
@@ -34,6 +35,18 @@ public final class RunRecorder implements MiddlewareBase {
     private final AtomicInteger modelBudget;
     private final Runnable acquireQuota;
     private AgentSessionLease sessionLease;
+    private AgentRunControl limits;
+    private ContextFeedback feedback;
+
+    /** 使用本节点的模型估算反馈，不跨连接共享明文。 */
+    void feedback(ContextFeedback feedback) {
+        this.feedback = feedback;
+    }
+
+    /** 通过调用链共享模型限额。 */
+    public void limitModels(AgentRunControl control) {
+        limits = control;
+    }
     private String profileContext = "";
     private String questionId;
 
@@ -237,8 +250,10 @@ public final class RunRecorder implements MiddlewareBase {
         sessionLease = lease;
     }
 
+    /** 子任务保留独立账本，共用本轮预算。 */
     public RunRecorder child(PublishedAgent child, Caller childCaller) {
         RunRecorder result = new RunRecorder(rootId, id, child, childCaller, store, modelBudget, acquireQuota, traceId);
+        result.limits = limits;
         result.progress = progress;
         result.files = files;
         result.sequence = sequence;
@@ -342,8 +357,19 @@ public final class RunRecorder implements MiddlewareBase {
                 return delegate.supportsNativeStructuredOutputWithTools();
             }
 
+            /** 只在订阅时占用模型并发槽，校验失败也必须归还。 */
             @Override
             public Flux<ChatResponse> stream(
+                    List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
+                if (limits == null) return request(messages, tools, options);
+                return Flux.using(() -> {
+                    limits.enterModel(connection.id());
+                    return limits;
+                }, ignored -> request(messages, tools, options), control -> control.leaveModel(connection.id()));
+            }
+
+            /** 保持每次真实调用独立计量。 */
+            private Flux<ChatResponse> request(
                     List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
                 return Flux.defer(
                         () -> {
@@ -373,6 +399,14 @@ public final class RunRecorder implements MiddlewareBase {
                                     () -> {
                                         if (saved.compareAndSet(false, true)) {
                                             ChatUsage u = usage.get();
+                                            if (!compaction && feedback != null && u != null && "SUCCEEDED".equals(modelStatus.get())) {
+                                                try {
+                                                    feedback.record(connection, new ModelCallInput(input, tools, options, delegate), u.getInputTokens());
+                                                } catch (RuntimeException failure) {
+                                                    // 估算失败不能影响真实用量入账。
+                                                    AgentDiagnostics.failure(rootId, "CONTEXT_ESTIMATE", "", failure);
+                                                }
+                                            }
                                             Long cached = ModelTokenUsage.confirmedCachedTokens(u);
                                             store.modelCall(
                                                     callId,

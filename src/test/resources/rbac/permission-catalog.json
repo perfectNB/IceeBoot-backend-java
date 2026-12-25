@@ -1965,5 +1965,19 @@
     "name": "停止智能体任务",
     "code": "ai:run:stop:api",
     "parentCode": "ai:run"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/sandbox-instances",
+    "name": "查看沙箱实例",
+    "code": "ai:sandbox:instances:api",
+    "parentCode": "ai:sandbox"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/sandbox-instances/{id}/release",
+    "name": "释放空闲沙箱",
+    "code": "ai:sandbox:release:api",
+    "parentCode": "ai:sandbox"
   }
 ]

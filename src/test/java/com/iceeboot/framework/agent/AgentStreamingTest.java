@@ -227,7 +227,15 @@ class AgentStreamingTest {
     private com.iceeboot.framework.service.agent.IAgentJobService jobs() {
         var codec = new com.iceeboot.framework.service.agent.support.AgentJsonCodec(f.json);
         var storage = new com.iceeboot.framework.service.agent.impl.AgentJobStorage(f.jdbc, codec, f.secrets);
-        return new com.iceeboot.framework.service.agent.impl.AgentJobServiceImpl(storage, codec, execution);
+        var access = mock(com.iceeboot.framework.service.agent.security.AgentJobAccess.class);
+        when(access.fingerprint(any())).thenReturn("digest");
+        when(access.restore(anyString(), anyString(), anyString())).thenReturn(new Caller("1", "token"));
+        var notifier = new AgentEventNotifier(new org.springframework.beans.factory.support.DefaultListableBeanFactory()
+                .getBeanProvider(org.springframework.data.redis.core.StringRedisTemplate.class));
+        var worker = new com.iceeboot.framework.service.agent.impl.AgentJobWorker(
+                storage, execution, access, f.properties, control, notifier);
+        return new com.iceeboot.framework.service.agent.impl.AgentJobServiceImpl(
+                storage, codec, execution, worker, notifier, f.properties, access);
     }
 
     /** 断开观察者后任务仍继续，重试不重复生成，游标能落在批次内部。 */
@@ -326,9 +334,14 @@ class AgentStreamingTest {
     void sweepInterruptsOrphansAndOnlyExpiresOldEvents() {
         var storage = new com.iceeboot.framework.service.agent.impl.AgentJobStorage(f.jdbc,
                 new com.iceeboot.framework.service.agent.support.AgentJsonCodec(f.json), f.secrets);
-        storage.insert("orphan", "1", "chat", "session", "request1", "hash1");
-        storage.insert("fresh", "1", "chat", "session", "request2", "hash2");
-        storage.insert("old", "1", "chat", "session", "request3", "hash3");
+        for (var id : List.of("orphan", "fresh", "old")) {
+            var pending = new com.iceeboot.framework.service.agent.impl.AgentJobStorage.Pending(
+                    new InvokeRequest("测试", id), "digest");
+            storage.enqueue(id, "1", "chat", id, "hash", pending, 10);
+            var claim = storage.waiting(1, 900).getFirst();
+            assertThat(storage.claim(claim)).isTrue();
+            assertThat(storage.start(claim, 900)).isTrue();
+        }
         storage.append("old", List.of(new AgentProgress(1, AgentProgressType.RUN_FINISHED, "old",
                 "old", "", "chat", "", "完成", "", "", "SUCCEEDED", 1)), "SUCCEEDED");
         f.jdbc.update("UPDATE t_agent_job SET updated_at=TIMESTAMPADD(DAY,-2,CURRENT_TIMESTAMP) WHERE run_id<>'fresh'");
@@ -336,7 +349,7 @@ class AgentStreamingTest {
         storage.sweep();
         assertThat(storage.require("1", "chat", "orphan").status()).isEqualTo("INTERRUPTED");
         assertThat(storage.require("1", "chat", "fresh").status()).isEqualTo("RUNNING");
-        assertThat(storage.duplicate("1", "request3", "hash3").status()).isEqualTo("SUCCEEDED");
+        assertThat(storage.duplicate("1", "old", "hash").status()).isEqualTo("SUCCEEDED");
         assertThat(storage.read("old", 0)).isEmpty();
     }
 }

@@ -11,6 +11,13 @@ import io.agentscope.harness.agent.context.*;
  * @author CodeIcee
  */
 record ContextBudget(int maximum, int trigger, int keep) {
+    /** 按上一轮模型用量校正触发点，只提前压缩，不扩大模型窗口。 */
+    ContextBudget calibrated(double ratio) {
+        if (ratio <= 1) return this;
+        int adjusted = Math.max(1, (int) (trigger / ratio));
+        return new ContextBudget(maximum, adjusted, Math.max(1, Math.min(keep, adjusted / 3)));
+    }
+
     /** 按模型窗口的八成与真实剩余空间取小值。 */
     static ContextBudget calculate(PublishedAgent agent, AgentProperties.Context policy) {
         Generation generation = agent.agent().generation();

@@ -1,19 +1,12 @@
 package com.iceeboot.framework.controller.agent;
 
 import com.iceeboot.common.annotation.RequirePermission;
-import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.core.domain.R;
-import com.iceeboot.common.enums.ResultCodeEnum;
-import com.iceeboot.common.exception.IceeBootException;
-import com.iceeboot.common.utils.TokenUtils;
 import com.iceeboot.framework.dto.create.agent.*;
-import com.iceeboot.framework.dto.update.agent.*;
-import com.iceeboot.framework.enums.agent.*;
 import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.*;
-import com.iceeboot.framework.service.agent.IAgentPersistenceService;
 import com.iceeboot.framework.service.agent.convert.AgentApiConverter;
-import com.iceeboot.framework.service.system.ISysUserService;
+import com.iceeboot.framework.service.agent.security.AgentJobAccess;
 import com.iceeboot.framework.vo.agent.*;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -25,7 +18,6 @@ import lombok.RequiredArgsConstructor;
 
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -38,17 +30,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/v1/agents/{code}/runs")
 public class AgentJobController {
     private final IAgentJobService jobs;
-    private final ISysUserService users;
+    private final AgentJobAccess access;
     private final AgentApiConverter converter;
-
-    /** 订阅和取消均须重新验证当前登录用户。 */
-    private Caller admin() {
-        Long id = TokenUtils.getCurrentUserId();
-        if (id == null || !users.getUserRoles(id).contains("superAdmin"))
-            throw new IceeBootException(
-                    ResultCodeEnum.FORBIDDEN.getCode(), ResponseMessage.Agent.SUPER_ADMIN_REQUIRED);
-        return new Caller(id.toString(), TokenUtils.getToken());
-    }
 
     /** 客户端只提供幂等标识，不指定内部执行编号。 */
     @Operation(summary = "提交智能体任务")
@@ -56,7 +39,7 @@ public class AgentJobController {
     @RequirePermission(dynamic = true)
     public R<AgentJobVO> submit(@PathVariable String code, @Valid @RequestBody AgentJobDTO input) {
         return R.ok(jobs.submit(code, input.getRequestId(),
-                new InvokeRequest(input.getInput(), input.getSessionId(), input.getAttachmentIds()), admin()));
+                new InvokeRequest(input.getInput(), input.getSessionId(), input.getAttachmentIds()), access.admin()));
     }
 
     /** 查询任务回执。 */
@@ -64,7 +47,7 @@ public class AgentJobController {
     @GetMapping("/{runId}")
     @RequirePermission(dynamic = true)
     public R<AgentJobVO> status(@PathVariable String code, @PathVariable String runId) {
-        return R.ok(jobs.status(code, runId, admin()));
+        return R.ok(jobs.status(code, runId, access.admin()));
     }
 
     /** 只断开事件订阅，执行任务由显式取消接口管理。 */
@@ -76,7 +59,7 @@ public class AgentJobController {
             @RequestHeader(value = "Last-Event-ID", required = false) Long lastEvent,
             jakarta.servlet.http.HttpServletResponse response) {
         if (lastEvent != null) after = Math.max(after, lastEvent);
-        var events = jobs.events(code, runId, after, admin());
+        var events = jobs.events(code, runId, after, access.admin());
         response.setHeader("X-Accel-Buffering", "no");
         response.setHeader("Cache-Control", "no-store, no-transform");
         var emitter = new SseEmitter(0L);
@@ -101,6 +84,6 @@ public class AgentJobController {
     @PostMapping("/{runId}/cancel")
     @RequirePermission(dynamic = true)
     public R<AgentJobVO> cancel(@PathVariable String code, @PathVariable String runId) {
-        return R.ok(jobs.cancel(code, runId, admin()));
+        return R.ok(jobs.cancel(code, runId, access.admin()));
     }
 }

@@ -45,4 +45,19 @@ public class AgentSandboxTemplateDTO {
 
     @Schema(description = "按需启动沙箱")
     private boolean lazyStart;
+
+    @Schema(description = "最大寿命秒数，0 关闭续期")
+    @Min(0)
+    @Max(86400)
+    private int maxLifetimeSeconds;
+
+    /** 启用续期时，最大寿命应高于初始存活时间。 */
+    @AssertTrue(message = "沙箱最大寿命须大于初始存活时间，或设为 0 关闭续期")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isLifetimeValid() {
+        if (maxLifetimeSeconds == 0) return true;
+        int initialSeconds = 600;
+        if (timeoutSeconds != null) initialSeconds = timeoutSeconds;
+        return maxLifetimeSeconds > initialSeconds;
+    }
 }

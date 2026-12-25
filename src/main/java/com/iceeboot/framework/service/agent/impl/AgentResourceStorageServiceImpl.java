@@ -209,6 +209,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 row.setTimeoutSeconds(c.sandbox().timeoutSeconds());
                 row.setIdleSeconds(c.sandbox().idleSeconds());
                 row.setLazyStart(c.sandbox().lazyStart());
+                row.setMaxLifetimeSeconds(c.sandbox().maxLifetimeSeconds());
                 saveDetail(sandboxes, row, c.id() == null);
             }
             case KNOWLEDGE -> {
@@ -319,7 +320,8 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 null,
                 null,
                 null,
-                new SandboxConfig(r.getTemplateId(), r.getTimeoutSeconds(), r.getIdleSeconds(), r.isLazyStart()));
+                new SandboxConfig(r.getTemplateId(), r.getTimeoutSeconds(), r.getIdleSeconds(),
+                        r.isLazyStart(), r.getMaxLifetimeSeconds()));
     }
 
     private Capability knowledge(AgentKnowledgeDO r) {

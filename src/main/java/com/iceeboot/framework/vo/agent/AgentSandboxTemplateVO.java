@@ -24,4 +24,7 @@ public class AgentSandboxTemplateVO extends AgentResourceVO {
 
     @Schema(description = "按需启动沙箱")
     private boolean lazyStart;
+
+    @Schema(description = "最大寿命秒数，0 关闭续期")
+    private int maxLifetimeSeconds;
 }

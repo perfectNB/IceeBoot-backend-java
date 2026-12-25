@@ -13,6 +13,7 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
     private SessionSandboxPool.Key key;
     private int idleSeconds;
     private int reserveSeconds;
+    private int maxLifetimeSeconds;
     private boolean lazy;
     private RuntimeE2bSandbox active;
 
@@ -22,7 +23,8 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
         this.pool = pool;
         this.key = key;
         this.reserveSeconds = reserveSeconds;
-        if (recorder.id.equals(recorder.rootId)) idleSeconds = config.idleSeconds();
+        maxLifetimeSeconds = config.maxLifetimeSeconds();
+        if (pool != null && recorder.id.equals(recorder.rootId)) idleSeconds = config.idleSeconds();
         lazy = config.lazyStart() && (recorder.files() == null || recorder.files().attachments().isEmpty());
     }
 
@@ -109,7 +111,7 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
             return E2bWorkspaceTransfer.downloadFile(filePath(path),state,options);
         }
         private boolean creatingWorkspace;
-        private long expires;
+        private SessionSandboxPool.Lease lease;
         private boolean started;
         private boolean stopped;
         private boolean released;
@@ -132,33 +134,29 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
         private synchronized void ensureStarted() throws Exception {
             if (released || stopped) throw new IceeBootException(ResponseMessage.Agent.FILE_STORAGE_FAILED);
             if (started) return;
-            expires = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(options.getSandboxTimeoutSeconds());
-            if (idleSeconds > 0) {
-                var entry = pool.take(key, reserveSeconds);
-                if (entry != null) {
-                    var previous = entry.state();
-                    state.setSandboxId(previous.getSandboxId());
-                    state.setSandboxDomain(previous.getSandboxDomain());
-                    state.setEnvdAccessToken(previous.getEnvdAccessToken());
-                    state.setSandboxOwned(true);
-                    state.setWorkspaceRootReady(true);
-                    state.setWorkspaceProjectionHash(previous.getWorkspaceProjectionHash());
-                    expires = entry.expires();
-                    // SDK 重新连接时会发送超时值，只传原有寿命的余量。
-                    long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(expires - System.nanoTime());
-                    options.setSandboxTimeoutSeconds((int) Math.max(1, remaining));
-                }
-            }
+            long createdAt = System.currentTimeMillis();
+            int timeout = options.getSandboxTimeoutSeconds();
             begin("SANDBOX_START", "启动沙箱与准备工作区");
             try {
+                if (idleSeconds > 0 && state.isSandboxOwned()) {
+                    lease = pool.claim(key, state, timeout, maxLifetimeSeconds);
+                    if (lease != null) {
+                        // 重连时不重置首次创建时间；真正的续期只发生在执行期间。
+                        long remaining = java.util.concurrent.TimeUnit.MILLISECONDS.toSeconds(lease.expires - createdAt);
+                        options.setSandboxTimeoutSeconds((int) Math.max(1, remaining));
+                    }
+                }
                 started = true;
                 super.start();
+                if (pool != null && state.isSandboxOwned() && state.getSandboxId() != null) {
+                    lease = pool.started(key, lease, state, createdAt, timeout, maxLifetimeSeconds);
+                }
                 ready.accept(this);
                 end("SANDBOX_START", "SUCCEEDED");
             } catch (Exception failure) {
                 end("SANDBOX_START", "FAILED");
                 released = true;
-                try { super.shutdown(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+                try { destroy(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
             }
         }
@@ -182,13 +180,21 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
             if (released) return;
             released = true;
             if (!started) return;
-            long now = System.nanoTime();
-            long until = Math.min(expires - java.util.concurrent.TimeUnit.SECONDS.toNanos(reserveSeconds),
-                    now + java.util.concurrent.TimeUnit.SECONDS.toNanos(idleSeconds));
-            if (idleSeconds > 0 && stopped && recorder.successful() && state.isSandboxOwned()
-                    && state.getSandboxId() != null && until > now) {
-                pool.offer(key, new SessionSandboxPool.Idle(state, options, expires, until));
-            } else {
+            boolean retained = false;
+            try {
+                if (lease != null && idleSeconds > 0 && stopped && recorder.successful()) {
+                    retained = pool.offer(lease, idleSeconds, reserveSeconds);
+                }
+            } finally {
+                if (!retained) destroy();
+            }
+        }
+
+        /** 取消续期和共享登记，数据库短暂故障时也要尝试云端销毁。 */
+        private void destroy() throws Exception {
+            try {
+                if (lease != null) pool.forget(lease);
+            } finally {
                 super.shutdown();
             }
         }

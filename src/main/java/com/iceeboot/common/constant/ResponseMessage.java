@@ -366,6 +366,13 @@ public class ResponseMessage {
         public static final String SKILL_IMPORT_DUPLICATE = "导入列表存在重复编码，请修改编码后重试";
         public static final String SESSION_NOT_FOUND = "会话不存在或无权访问";
         public static final String CONTEXT_TOO_LARGE = "输入超出模型可用上下文，请缩短输入或调整模型输出上限";
+        public static final String SANDBOX_RENEW_FAILED = "沙箱续期失败";
+        public static final String SANDBOX_NOT_IDLE = "沙箱已释放或仍在执行，无法手动回收";
+        public static final String SANDBOX_RELEASE_FAILED = "沙箱释放失败，请稍后重试";
+        public static final String JOB_SESSION_EXPIRED = "排队期间登录或调用授权已失效，请重新登录后发起任务";
+        public static final String JOB_QUEUE_FULL = "等待执行的任务过多，请稍后重试";
+        public static final String JOB_EXPIRED = "排队超时，请重新发起任务";
+        public static final String JOB_OUTPUT_INVALID = "智能体输出与目标类型不匹配";
         public static final String REQUEST_CONFLICT = "请求标识已用于其他输入";
         public static final String INVALID_INVOCATION = "智能体调用参数无效";
         public static final String CALL_FORBIDDEN = "未授权调用该智能体";

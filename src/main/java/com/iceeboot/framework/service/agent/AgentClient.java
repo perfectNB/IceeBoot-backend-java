@@ -1,55 +1,125 @@
 package com.iceeboot.framework.service.agent;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.common.utils.TokenUtils;
-import com.iceeboot.config.agent.AgentProperties;
 import com.iceeboot.framework.enums.agent.AgentProgressType;
 import com.iceeboot.framework.model.agent.*;
-import com.iceeboot.framework.service.system.ISysUserService;
+import com.iceeboot.framework.service.agent.impl.AgentJobStorage;
+import com.iceeboot.framework.service.agent.security.AgentJobAccess;
+import com.iceeboot.framework.vo.agent.AgentJobVO;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 
-/** 登录业务入口。身份只从当前请求提取，后台任务另用可信调度入口。
+import java.util.UUID;
+
+/** 业务端统一入口，全程使用登录请求身份和按编码配置的权限。
  * @author CodeIcee
  */
 @Service
 @RequiredArgsConstructor
 public class AgentClient {
     private final IAgentExecutionService execution;
-    private final AgentProperties properties;
-    private final ISysUserService users;
+    private final IAgentJobService jobs;
+    private final AgentJobStorage storage;
+    private final AgentJobAccess access;
+    private final ObjectMapper json;
     private final Validator validator;
 
     /** 单轮直接调用。 */
     public String chat(String code, String message) {
-        return chat(code, message, null).output();
+        return chat(code, message, (String) null).output();
     }
 
     /** 多轮调用返回可继续使用的会话编号。 */
     public InvokeResult chat(String code, String message, String sessionId) {
-        InvokeRequest request = validated(message, sessionId);
-        return execution.invoke(code, request, authorize(code));
+        return execution.invoke(code, validated(message, sessionId), access.current(code));
     }
 
-    /** 只转发根智能体正文，避免把工具输入与推理过程暴露给业务用户。 */
+    /** 按目标类型解析已发布智能体的 JSON 输出，拒绝尾随文本和校验不通过的结果。 */
+    public <T> T chat(String code, String message, Class<T> type) {
+        String output = chat(code, message);
+        try {
+            T result = json.readerFor(type).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(output);
+            if (result == null || !validator.validate(result).isEmpty()) {
+                throw new IceeBootException(ResponseMessage.Agent.JOB_OUTPUT_INVALID);
+            }
+            return result;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IceeBootException(ResponseMessage.Agent.JOB_OUTPUT_INVALID);
+        }
+    }
+
+    /** 单轮后台任务自动生成唯一请求标识。 */
+    public AgentJobVO submit(String code, String message) {
+        return submit(code, message, null, UUID.randomUUID().toString());
+    }
+
+    /** 业务重试时传入同一请求号。 */
+    public AgentJobVO submit(String code, String message, String sessionId, String requestId) {
+        if (requestId == null || !requestId.matches("[a-zA-Z0-9_-]{1,64}")) {
+            throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
+        }
+        return jobs.submit(code, requestId, validated(message, sessionId), access.current(code));
+    }
+
+    /** 返回排队进度、执行状态和终态结果。 */
+    public AgentJobVO result(String runId) {
+        String code = ownedCode(runId);
+        return jobs.status(code, runId, access.current(code));
+    }
+
+    /** 业务用户只能取消自己有权调用的任务。 */
+    public AgentJobVO cancel(String runId) {
+        String code = ownedCode(runId);
+        return jobs.cancel(code, runId, access.current(code));
+    }
+
+    /** 仅转发正文和终态，屏蔽子任务、工具、推理过程及诊断信息。 */
+    public Flux<AgentProgress> events(String runId, long after) {
+        String code = ownedCode(runId);
+        return jobs.events(code, runId, after, access.current(code)).filter(this::visible);
+    }
+
+    /** 按登录用户反查真实编码，禁止根据前端提供的编码判断归属。 */
+    private String ownedCode(String runId) {
+        Long userId = TokenUtils.getCurrentUserId();
+        if (userId == null) throw new IceeBootException(403, ResponseMessage.Agent.CALL_FORBIDDEN);
+        return storage.ownedCode(userId.toString(), runId);
+    }
+
+    /** 一次订阅对应一次业务请求。 */
     public Flux<String> stream(String code, String message) {
         return stream(code, message, null);
     }
 
-    /** 流式调用在当前线程绑定身份，切换线程后不再读取登录上下文。 */
+    /** 先绑定请求身份，重复订阅仍使用同一请求号，断开连接只释放读者。 */
     public Flux<String> stream(String code, String message, String sessionId) {
         InvokeRequest request = validated(message, sessionId);
-        Caller caller = authorize(code);
-        return execution.stream(code, request, caller).handle((event, sink) -> {
+        Caller caller = access.current(code);
+        String requestId = UUID.randomUUID().toString();
+        return Flux.defer(() -> {
+            var job = jobs.submit(code, requestId, request, caller);
+            return jobs.events(code, job.runId(), 0, caller);
+        }).subscribeOn(Schedulers.boundedElastic()).filter(this::visible).handle((event, sink) -> {
             if (event.type() == AgentProgressType.ERROR) {
                 sink.error(new IceeBootException(ResponseMessage.Agent.EXECUTION_FAILED));
-            } else if (event.type() == AgentProgressType.TEXT_DELTA && event.rootRunId().equals(event.runId())) {
+            } else if (event.type() == AgentProgressType.TEXT_DELTA) {
                 sink.next(event.text());
             }
         });
+    }
+
+    /** 根任务正文之外只提供完成或失败事件。 */
+    private boolean visible(AgentProgress event) {
+        if (!event.rootRunId().equals(event.runId())) return false;
+        return event.type() == AgentProgressType.TEXT_DELTA || event.type() == AgentProgressType.RUN_FINISHED
+                || event.type() == AgentProgressType.ERROR;
     }
 
     /** 与控制台共用输入限制。 */
@@ -57,16 +127,5 @@ public class AgentClient {
         var request = new InvokeRequest(message, sessionId);
         if (!validator.validate(request).isEmpty()) throw new IceeBootException(ResponseMessage.Agent.INVALID_INVOCATION);
         return request;
-    }
-
-    /** 未配置业务权限的编码默认拒绝普通用户。 */
-    private Caller authorize(String code) {
-        Long id = TokenUtils.getCurrentUserId();
-        String permission = properties.getInvocationPermissions().get(code);
-        if (id == null || (!users.getUserRoles(id).contains("superAdmin")
-                && (permission == null || permission.isBlank() || !users.getUserPermissions(id).contains(permission)))) {
-            throw new IceeBootException(403, ResponseMessage.Agent.CALL_FORBIDDEN);
-        }
-        return new Caller(id.toString(), TokenUtils.getToken());
     }
 }

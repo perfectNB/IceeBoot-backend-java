@@ -107,7 +107,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                             : message.equals(ResponseMessage.Agent.EXECUTION_TIMED_OUT) ? "TIMED_OUT" : "FAILED";
                     AgentProgress failure = new AgentProgress(sequence.incrementAndGet(), AgentProgressType.ERROR,
                             root.get(), root.get(), "", code, status.equals("CANCELLED") ? "执行已停止" : "本轮未完成", message, "", "", status, System.currentTimeMillis());
-                    if (root.get() != null) {
+                    if (root.get() != null && failure.sequence() > 1) {
                         try { conversations.recordProgress(failure); }
                         catch (RuntimeException recordingFailure) {
                             com.iceeboot.framework.service.agent.support.AgentDiagnostics.failure(root.get(), "PROGRESS", "", recordingFailure);
@@ -127,7 +127,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
 
     /** 每轮独立构造身份、工具权限和执行账本。 */
     private InvokeResult invoke(String code, InvokeRequest request, Caller caller, java.util.function.Consumer<AgentProgress> listener, String runId) {
-        control.acquire();
+        control.acquire(caller.userId(), code);
         List<AutoCloseable> resources = new CopyOnWriteArrayList<>();
         RunRecorder recorder = null;
         String sessionKey = null;
@@ -156,6 +156,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                             budget,
                             () -> quota.acquire(caller.userId()));
 
+            recorder.limitModels(control);
             recorder.observeProgress(event -> {
                 if (event.type() != AgentProgressType.TEXT_DELTA && event.type() != AgentProgressType.REASONING_DELTA) conversations.recordProgress(event);
                 listener.accept(event);
@@ -261,7 +262,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                         turnId, "SESSION_RELEASE", com.iceeboot.framework.service.agent.support.AgentDiagnostics.traceId(), releaseFailure);
             } finally {
                 if (sessionAcquired) activeSessions.remove(sessionKey);
-                control.release();
+                control.release(caller.userId(), code);
             }
         }
     }
@@ -275,7 +276,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
     /** 直接模型调用使用相同的额度和账本，不装配 Agent 工具。 */
     @Override
     public String invokeModel(ModelInvokeRequest request, Caller caller) {
-        control.acquire();
+        control.acquire(caller.userId(), "model:" + request.modelConfigId());
         RunRecorder recorder = null;
         AgentRunControl.Registration registration = null;
         try {
@@ -323,6 +324,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                                 .textContent(request.systemPrompt())
                                 .build());
             messages.add(new UserMessage(request.input()));
+            recorder.limitModels(control);
             recorder.start(messages);
             registration = control.register(recorder.id);
             registration.check();
@@ -362,7 +364,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                     error);
         } finally {
             if (registration != null) registration.close();
-            control.release();
+            control.release(caller.userId(), "model:" + request.modelConfigId());
         }
     }
 

@@ -66,6 +66,21 @@ public class AgentProperties {
     @jakarta.validation.constraints.Min(1)
     private int maxConcurrentRuns = 8;
 
+    /** 每个用户和智能体在单节点的并发上限，默认各为八个。 */
+    @jakarta.validation.constraints.Min(1)
+    private int maxConcurrentRunsPerUser = 8;
+    @jakarta.validation.constraints.Min(1)
+    private int maxConcurrentRunsPerAgent = 8;
+    @jakarta.validation.constraints.Min(1)
+    private int maxConcurrentRequestsPerModel = 8;
+
+    /** 队列长度和排队时间独立于执行超时。 */
+    @jakarta.validation.constraints.Min(1)
+    private int maxQueuedJobs = 500;
+    @jakarta.validation.constraints.Min(1)
+    private int queueTimeoutSeconds = 900;
+
+
     /** 定时任务独立线程数，仍受总运行并发限制。 */
     @jakarta.validation.constraints.Min(1)
     @jakarta.validation.constraints.Max(32)

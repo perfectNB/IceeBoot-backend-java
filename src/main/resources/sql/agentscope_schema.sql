@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS t_agent_sandbox_template (
     template_id VARCHAR(200) NOT NULL,
     timeout_seconds INT,
     idle_seconds INT NOT NULL DEFAULT 0,
+    max_lifetime_seconds INT NOT NULL DEFAULT 0,
     lazy_start TINYINT NOT NULL DEFAULT 0,
     create_by VARCHAR(64),
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -410,6 +411,11 @@ CREATE TABLE IF NOT EXISTS t_agent_memory_change (
  CONSTRAINT ck_memory_change_status CHECK (status IN ('PENDING','APPLIED','REJECTED','STALE','NO_CHANGE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS t_agent_queue_gate (
+    id INT PRIMARY KEY,
+    ticket BIGINT NOT NULL
+);
+INSERT INTO t_agent_queue_gate(id,ticket) VALUES(1,0) ON DUPLICATE KEY UPDATE id=1;
 CREATE TABLE IF NOT EXISTS t_agent_job (
     run_id VARCHAR(36) PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,
@@ -421,6 +427,14 @@ CREATE TABLE IF NOT EXISTS t_agent_job (
     cancel_requested INT NOT NULL DEFAULT 0,
     last_sequence BIGINT NOT NULL DEFAULT 0,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    request_cipher LONGTEXT,
+    result_cipher LONGTEXT,
+    queued_at DATETIME(3) DEFAULT NULL,
+    claim_id VARCHAR(36) DEFAULT NULL,
+    claim_until DATETIME(3) DEFAULT NULL,
+    queue_ticket BIGINT DEFAULT NULL,
+    KEY idx_job_queue(status,queue_ticket),
+    KEY idx_job_session(user_id,agent_code,session_id,status),
     UNIQUE KEY uk_agent_request(user_id,request_id),
     KEY idx_job_status(status,updated_at)
 );
@@ -429,4 +443,25 @@ CREATE TABLE IF NOT EXISTS t_agent_job_chunk (
     last_sequence BIGINT NOT NULL,
     payload LONGTEXT NOT NULL,
     PRIMARY KEY(run_id,last_sequence)
+);
+
+CREATE TABLE IF NOT EXISTS t_agent_sandbox_instance (
+    id VARCHAR(36) PRIMARY KEY,
+    platform_hash CHAR(64) NOT NULL,
+    scope_hash CHAR(64) NOT NULL,
+    agent_id BIGINT NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    session_id VARCHAR(100) NOT NULL,
+    template_id VARCHAR(255) NOT NULL,
+    connection_ciphertext LONGTEXT NOT NULL,
+    owner_id VARCHAR(36) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    created_at BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    idle_until BIGINT NOT NULL DEFAULT 0,
+    reuse_count INT NOT NULL DEFAULT 0,
+    last_start_millis BIGINT NOT NULL DEFAULT 0,
+    KEY idx_sandbox_claim(scope_hash,status,idle_until),
+    KEY idx_sandbox_cleanup(platform_hash,status,idle_until),
+    KEY idx_sandbox_expiry(expires_at)
 );

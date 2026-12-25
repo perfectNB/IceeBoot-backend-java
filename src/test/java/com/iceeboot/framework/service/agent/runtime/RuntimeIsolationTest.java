@@ -9,7 +9,14 @@ import io.agentscope.extensions.sandbox.e2b.*;
 import io.agentscope.harness.agent.memory.compaction.ConversationCompactor;
 import org.junit.jupiter.api.Test;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
+import java.time.Clock;
+import java.util.Map;
+import java.util.UUID;
+import com.iceeboot.framework.service.agent.security.AgentSecrets;
+import com.iceeboot.framework.service.agent.support.AgentJsonCodec;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -17,23 +24,94 @@ import static org.mockito.Mockito.*;
  * @author CodeIcee
  */
 class RuntimeIsolationTest {
-    /** 不同会话和版本不能取走连接，单次借用后立即移出池。 */
+    /** 独立的沙箱登记表，多个模拟节点共享同一数据源。 */
+    private JdbcTemplate database() {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID()
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        var database = new JdbcTemplate(source);
+        database.execute("CREATE TABLE t_agent_sandbox_template (id BIGINT)");
+        new ResourceDatabasePopulator(new org.springframework.core.io.ClassPathResource(
+                "db/agent/V040__agent_sandbox_pool.sql")).execute(source);
+        return database;
+    }
+
+    /** 使用平台拦截器，测试期间不连接云端。 */
+    private SessionSandboxPool node(JdbcTemplate database, okhttp3.OkHttpClient client, Clock clock) {
+        var properties = new AgentProperties();
+        properties.setEncryptionKey(java.util.Base64.getEncoder().encodeToString(new byte[32]));
+        properties.getE2b().setApiBaseUrl("https://platform.example.invalid");
+        properties.getE2b().setApiKey("fixture-key");
+        return new SessionSandboxPool(database, new AgentSecrets(properties),
+                new AgentJsonCodec(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new SandboxPlatform(properties.getE2b(), client), clock);
+    }
+
+    /** 不同用户、会话、发布版本与环境均隔离，旧租约操作不得影响新持有人。 */
     @Test
     void sandboxIsExclusiveAndScoped() {
-        var pool = new SessionSandboxPool();
-        var owner = new SessionSandboxPool.Key("1", "session", 1L, "release", "template");
-        long expires = System.nanoTime() + TimeUnit.MINUTES.toNanos(10);
+        var database = database();
+        var pool = node(database, new okhttp3.OkHttpClient(), Clock.systemUTC());
+        var second = node(database, new okhttp3.OkHttpClient(), Clock.systemUTC());
+        var owner = new SessionSandboxPool.Key("1", "session", 1L, "release", "template", Map.of());
         var state = new E2bSandboxState();
-        state.setWorkspaceSpec(new io.agentscope.harness.agent.sandbox.WorkspaceSpec());
-        var entry = new SessionSandboxPool.Idle(state, new E2bSandboxClientOptions(), expires, expires);
-        pool.offer(owner, entry);
-        assertThat(pool.take(new SessionSandboxPool.Key("2", "session", 1L, "release", "template"), 1)).isNull();
-        assertThat(pool.take(new SessionSandboxPool.Key("1", "another", 1L, "release", "template"), 1)).isNull();
-        assertThat(pool.take(new SessionSandboxPool.Key("1", "session", 1L, "next", "template"), 1)).isNull();
-        assertThat(pool.take(owner, 300)).isSameAs(entry);
-        assertThat(pool.take(owner, 300)).isNull();
-        pool.offer(owner, entry);
-        assertThat(pool.take(owner, 601)).isNull();
+        state.setSandboxId("cloud-01");
+        var lease = pool.started(owner, null, state, System.currentTimeMillis(), 600, 0);
+        assertThatThrownBy(() -> second.releaseIdle(lease.id)).hasMessageContaining("无法手动回收");
+        assertThat(pool.offer(lease, 60, 300)).isTrue();
+        for (var key : List.of(
+                new SessionSandboxPool.Key("2", "session", 1L, "release", "template", Map.of()),
+                new SessionSandboxPool.Key("1", "other", 1L, "release", "template", Map.of()),
+                new SessionSandboxPool.Key("1", "session", 1L, "next", "template", Map.of()),
+                new SessionSandboxPool.Key("1", "session", 1L, "release", "template", Map.of("a", "b")))) {
+            assertThat(second.claim(key, state, 600, 0)).isNull();
+        }
+        var current = second.claim(owner, state, 600, 0);
+        assertThat(current.id).isEqualTo(lease.id);
+        assertThat(pool.claim(owner, state, 600, 0)).isNull();
+        pool.forget(lease);
+        assertThat(second.instances().getFirst().reuseCount()).isEqualTo(1);
+        assertThat(second.offer(current, 60, 601)).isFalse();
+        assertThat(database.queryForObject("SELECT connection_ciphertext FROM t_agent_sandbox_instance", String.class))
+                .startsWith("enc:").doesNotContain("cloud-01", "fixture-key");
+    }
+
+    /** 续期只覆盖活动时间，永远不越过最大寿命，回收后不再续期。 */
+    @Test
+    void renewsOnlyActiveLeasesWithinLifetime() {
+        var clock = mock(Clock.class);
+        when(clock.millis()).thenReturn(100000L);
+        var calls = new java.util.ArrayList<String>();
+        var http = new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+            var request = chain.request();
+            var payload = new okio.Buffer();
+            if (request.body() != null) request.body().writeTo(payload);
+            calls.add(request.method() + " " + request.url().encodedPath() + " " + payload.readUtf8());
+            return new okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("fixture").body(okhttp3.ResponseBody.create("", null)).build();
+        }).build();
+        var pool = node(database(), http, clock);
+        var owner = new SessionSandboxPool.Key("1", "session", 1L, "release", "template", Map.of());
+        var state = new E2bSandboxState();
+        state.setSandboxId("cloud-02");
+        var lease = pool.started(owner, null, state, clock.millis(), 60, 145);
+        pool.reap();
+        assertThat(calls).isEmpty();
+        when(clock.millis()).thenReturn(141000L);
+        pool.reap();
+        assertThat(lease.expires).isEqualTo(201000L);
+        when(clock.millis()).thenReturn(182000L);
+        pool.reap();
+        assertThat(lease.expires).isEqualTo(242000L);
+        when(clock.millis()).thenReturn(223000L);
+        pool.reap();
+        assertThat(lease.expires).isEqualTo(245000L);
+        assertThat(pool.offer(lease, 5, 1)).isTrue();
+        when(clock.millis()).thenReturn(229000L);
+        pool.reap();
+        assertThat(calls).containsExactly("POST /sandboxes/cloud-02/timeout {\"timeout\":60}",
+                "POST /sandboxes/cloud-02/timeout {\"timeout\":60}",
+                "POST /sandboxes/cloud-02/timeout {\"timeout\":22}", "DELETE /sandboxes/cloud-02 ");
+        assertThat(pool.instances()).isEmpty();
     }
 
     /** 小窗口备用模型和显式输出上限共同限制输入。 */
@@ -97,8 +175,9 @@ class RuntimeIsolationTest {
                     .code(200).message("fixture").body(okhttp3.ResponseBody.create(payload,
                             okhttp3.MediaType.get("application/connect+json"))).build();
         }).build();
-        var pool = new SessionSandboxPool();
-        var owner = new SessionSandboxPool.Key("1", "session", 1L, "version", "template");
+        var database = database();
+        var pool = node(database, http, Clock.systemUTC());
+        var owner = new SessionSandboxPool.Key("1", "session", 1L, "version", "template", Map.of());
         var published = mock(PublishedAgent.class);
         var spec = mock(AgentSpec.class);
         when(published.agent()).thenReturn(spec);
@@ -111,7 +190,7 @@ class RuntimeIsolationTest {
             var workspace = new io.agentscope.harness.agent.sandbox.WorkspaceSpec();
             workspace.setRoot("/home/user/workspace");
             var filesystem = new ReleasedE2bFilesystemSpec().observe(recorder, ignored -> {});
-            filesystem.configure(pool, owner, new SandboxConfig("template", 600, 60, true), 300);
+            filesystem.configure(node(database, http, Clock.systemUTC()), owner, new SandboxConfig("template", 600, 60, true), 300);
             var context = filesystem.apiKey("test-key").apiBaseUrl("https://platform.example.invalid")
                     .domain("example.invalid").templateId("template").workspaceSpec(workspace)
                     .workspaceRoot(workspace.getRoot()).sandboxTimeoutSeconds(600).codec(E2bCodec.JSON).toSandboxContext();
@@ -131,7 +210,60 @@ class RuntimeIsolationTest {
             assertThat(deletions).hasValue(0);
         }
         assertThat(reconnects).hasValue(1);
-        pool.reap(true);
+        var instance = pool.instances().getFirst();
+        assertThat(instance.status()).isEqualTo("IDLE");
+        assertThat(instance.reuseCount()).isEqualTo(1);
+        pool.releaseIdle(instance.id());
+        assertThat(pool.instances()).isEmpty();
         assertThat(deletions).hasValue(1);
+    }
+
+    /** 用户、智能体、模型限额分别隔离并在结束后释放。 */
+    @Test
+    void controlsPermitDimensionsIndependently() {
+        var config = new AgentProperties();
+        config.setMaxConcurrentRunsPerUser(1);
+        config.setMaxConcurrentRunsPerAgent(1);
+        config.setMaxConcurrentRequestsPerModel(1);
+        var control = new AgentRunControl(null, config);
+        try {
+            control.acquire("u1", "a1");
+            assertThat(control.available("u1", "a2")).isFalse();
+            assertThat(control.available("u2", "a1")).isFalse();
+            assertThat(control.available("u2", "a2")).isTrue();
+            control.enterModel(1L);
+            assertThatThrownBy(() -> control.enterModel(1L)).hasMessage(
+                    com.iceeboot.common.constant.ResponseMessage.Agent.EXECUTION_CAPACITY_EXCEEDED);
+            control.enterModel(2L);
+            control.leaveModel(2L);
+            control.leaveModel(1L);
+            control.enterModel(1L);
+            control.leaveModel(1L);
+            control.release("u1", "a1");
+            assertThat(control.available("u1", "a1")).isTrue();
+        } finally {
+            control.close();
+        }
+    }
+
+    /** 真实用量高于估算时提前整理，不改变硬窗口和其他模型。 */
+    @Test
+    void calibratesOnlyTheObservedModel() {
+        var feedback = new ContextFeedback();
+        var config = mock(ModelConfig.class);
+        var other = mock(ModelConfig.class);
+        when(config.id()).thenReturn(1L);
+        when(other.id()).thenReturn(2L);
+        var message = Msg.builder().role(MsgRole.USER).textContent("测试".repeat(4096)).build();
+        var input = new ModelCallInput(List.of(message), List.of(), null, mock(Model.class));
+        feedback.record(config, input, 0);
+        assertThat(feedback.ratio(config)).isOne();
+        feedback.record(config, input, 50000);
+        assertThat(feedback.ratio(config)).isEqualTo(1.5);
+        assertThat(feedback.ratio(other)).isOne();
+        var budget = new ContextBudget(10000, 6000, 1500).calibrated(feedback.ratio(config));
+        assertThat(budget.maximum()).isEqualTo(10000);
+        assertThat(budget.trigger()).isEqualTo(4000);
+        assertThat(budget.keep()).isLessThanOrEqualTo(4000 / 3);
     }
 }

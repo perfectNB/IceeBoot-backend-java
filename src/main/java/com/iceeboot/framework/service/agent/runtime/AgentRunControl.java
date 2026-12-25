@@ -25,6 +25,51 @@ public class AgentRunControl implements AutoCloseable {
     private final IAgentPersistenceService store;
     private final AgentProperties properties;
     private final Semaphore capacity;
+    private final Map<String, Integer> users = new HashMap<>();
+    private final Map<String, Integer> agents = new HashMap<>();
+    private final Map<Long, Integer> models = new HashMap<>();
+
+    /** 供队列跳过繁忙用户或智能体，真正进入运行时仍需原子获取许可。 */
+    public synchronized boolean available(String user, String agent) {
+        return capacity.availablePermits() > 0
+                && users.getOrDefault(user, 0) < properties.getMaxConcurrentRunsPerUser()
+                && agents.getOrDefault(agent, 0) < properties.getMaxConcurrentRunsPerAgent();
+    }
+
+    /** 直接调用与排队任务使用同一组限制。 */
+    public synchronized void acquire(String user, String agent) {
+        if (!available(user, agent)) throw new IceeBootException(429, ResponseMessage.Agent.EXECUTION_CAPACITY_EXCEEDED);
+        acquire();
+        users.merge(user, 1, Integer::sum);
+        agents.merge(agent, 1, Integer::sum);
+    }
+
+    /** 在执行结束后清除空闲键。 */
+    public synchronized void release(String user, String agent) {
+        decrement(users, user);
+        decrement(agents, agent);
+        release();
+    }
+
+    /** 主模型、备用模型、摘要模型和子智能体共用实际连接的并发额度。 */
+    synchronized void enterModel(Long model) {
+        if (models.getOrDefault(model, 0) >= properties.getMaxConcurrentRequestsPerModel()) {
+            throw new IceeBootException(429, ResponseMessage.Agent.EXECUTION_CAPACITY_EXCEEDED);
+        }
+        models.merge(model, 1, Integer::sum);
+    }
+
+    /** 取消、异常和完成时均归还模型额度。 */
+    synchronized void leaveModel(Long model) {
+        decrement(models, model);
+    }
+
+    /** 无剩余占用时删除计数。 */
+    private <K> void decrement(Map<K, Integer> counts, K key) {
+        int remaining = counts.getOrDefault(key, 0) - 1;
+        if (remaining > 0) counts.put(key, remaining);
+        else counts.remove(key);
+    }
     private final Map<String, Registration> running = new ConcurrentHashMap<>();
     private final ScheduledExecutorService monitor =
             Executors.newSingleThreadScheduledExecutor(
