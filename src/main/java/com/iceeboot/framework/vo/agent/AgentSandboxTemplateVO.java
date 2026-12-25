@@ -18,4 +18,10 @@ public class AgentSandboxTemplateVO extends AgentResourceVO {
 
     @Schema(description = "沙箱超时秒数")
     private Integer timeoutSeconds;
+
+    @Schema(description = "空闲保留秒数，0 表示每轮释放")
+    private int idleSeconds;
+
+    @Schema(description = "按需启动沙箱")
+    private boolean lazyStart;
 }

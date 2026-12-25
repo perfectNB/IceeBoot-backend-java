@@ -95,7 +95,7 @@ class AgentPermissionCatalogTest {
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_agent_schema_history", Integer.class))
-                .isEqualTo(36);
+                .isEqualTo(38);
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_menu WHERE path LIKE"
@@ -166,6 +166,6 @@ class AgentPermissionCatalogTest {
                 }
             }
         }
-        assertThat(keys).hasSize(92);
+        assertThat(keys).hasSize(96);
     }
 }

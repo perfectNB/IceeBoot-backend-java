@@ -9,6 +9,28 @@ import io.agentscope.harness.agent.sandbox.*;
 /** 兼容 E2B 工作区首次初始化，并避免持久化每轮释放后已失效的连接凭据。 */
 public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
     private RunRecorder recorder;
+    private SessionSandboxPool pool;
+    private SessionSandboxPool.Key key;
+    private int idleSeconds;
+    private int reserveSeconds;
+    private boolean lazy;
+    private RuntimeE2bSandbox active;
+
+    /** 附件必须先同步，独立子任务的临时会话不进入空闲池。 */
+    void configure(SessionSandboxPool pool, SessionSandboxPool.Key key,
+            com.iceeboot.framework.model.agent.SandboxConfig config, int reserveSeconds) {
+        this.pool = pool;
+        this.key = key;
+        this.reserveSeconds = reserveSeconds;
+        if (recorder.id.equals(recorder.rootId)) idleSeconds = config.idleSeconds();
+        lazy = config.lazyStart() && (recorder.files() == null || recorder.files().attachments().isEmpty());
+    }
+
+    /** 在执行状态落库后决定保留或销毁，避免取消的工作区被复用。 */
+    void release() throws Exception {
+        if (active != null) active.release();
+    }
+
     private java.util.function.Consumer<Sandbox> ready = sandbox -> {};
     public ReleasedE2bFilesystemSpec observe(RunRecorder value, java.util.function.Consumer<Sandbox> callback) {
         recorder = value;
@@ -52,8 +74,10 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
         };
     }
 
+    /** 始终为本轮新建 SDK 包装，延迟到使用时才领取连接。 */
     private Sandbox bootstrapSandbox(E2bSandboxState state,E2bSandboxClientOptions options) {
-        return new RuntimeE2bSandbox(state,options);
+        active = new RuntimeE2bSandbox(state, options);
+        return active;
     }
     private final class RuntimeE2bSandbox extends E2bSandbox implements SandboxFileTransfer {
         private final E2bSandboxState state;
@@ -69,26 +93,103 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
             if(!file.startsWith(root) || file.equals(root)) throw new IceeBootException(ResponseMessage.Agent.FILE_INVALID);
             return file.toString();
         }
+        /** 上传前确保工作区就绪。 */
         @Override public void uploadFile(String path,byte[] content) throws Exception {
             if(content==null || content.length>IAgentFileService.MAX_BYTES)
                 throw new IceeBootException(ResponseMessage.Agent.FILE_INVALID);
+            ensureStarted();
             String target=filePath(path);
             var result=doExec(null,"mkdir -p -- "+ConfiguredTool.shellQuote(java.nio.file.Path.of(target).getParent().toString()),15);
             if(!result.ok()) throw new IceeBootException(ResponseMessage.Agent.FILE_STORAGE_FAILED);
             E2bWorkspaceTransfer.uploadFile(target,content,state,options);
         }
-        @Override public byte[] downloadFile(String path) {
+        /** 下载前确保工作区就绪。 */
+        @Override public byte[] downloadFile(String path) throws Exception {
+            ensureStarted();
             return E2bWorkspaceTransfer.downloadFile(filePath(path),state,options);
         }
         private boolean creatingWorkspace;
+        private long expires;
+        private boolean started;
+        private boolean stopped;
+        private boolean released;
+
+        /** 纯对话不分配云端资源。 */
         @Override
         public void start() throws Exception {
+            if (!lazy) ensureStarted();
+        }
+
+        /** 工具执行前完成一次初始化。 */
+        @Override
+        public ExecResult exec(io.agentscope.core.agent.RuntimeContext context, String command, Integer timeout)
+                throws Exception {
+            ensureStarted();
+            return super.exec(context, command, timeout);
+        }
+
+        /** 按需恢复连接，保持本轮 SDK 的工作区投影与新回调。 */
+        private synchronized void ensureStarted() throws Exception {
+            if (released || stopped) throw new IceeBootException(ResponseMessage.Agent.FILE_STORAGE_FAILED);
+            if (started) return;
+            expires = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(options.getSandboxTimeoutSeconds());
+            if (idleSeconds > 0) {
+                var entry = pool.take(key, reserveSeconds);
+                if (entry != null) {
+                    var previous = entry.state();
+                    state.setSandboxId(previous.getSandboxId());
+                    state.setSandboxDomain(previous.getSandboxDomain());
+                    state.setEnvdAccessToken(previous.getEnvdAccessToken());
+                    state.setSandboxOwned(true);
+                    state.setWorkspaceRootReady(true);
+                    state.setWorkspaceProjectionHash(previous.getWorkspaceProjectionHash());
+                    expires = entry.expires();
+                    // SDK 重新连接时会发送超时值，只传原有寿命的余量。
+                    long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(expires - System.nanoTime());
+                    options.setSandboxTimeoutSeconds((int) Math.max(1, remaining));
+                }
+            }
             begin("SANDBOX_START", "启动沙箱与准备工作区");
-            try { super.start(); ready.accept(this); end("SANDBOX_START","SUCCEEDED"); }
-            catch (Exception failure) {
-                end("SANDBOX_START","FAILED");
-                try { shutdown(); } catch(Exception cleanup) { failure.addSuppressed(cleanup); }
+            try {
+                started = true;
+                super.start();
+                ready.accept(this);
+                end("SANDBOX_START", "SUCCEEDED");
+            } catch (Exception failure) {
+                end("SANDBOX_START", "FAILED");
+                released = true;
+                try { super.shutdown(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
+            }
+        }
+
+        /** 没有启动过的沙箱不生成空快照。 */
+        @Override
+        public synchronized void stop() throws Exception {
+            if (!started || stopped || released) return;
+            super.stop();
+            stopped = true;
+        }
+
+        /** SDK 结束回调早于账本终态，复用判断延迟到外层清理。 */
+        @Override
+        public synchronized void shutdown() throws Exception {
+            if (idleSeconds == 0) release();
+        }
+
+        /** 同一工作区仅交还一次。 */
+        private synchronized void release() throws Exception {
+            if (released) return;
+            released = true;
+            if (!started) return;
+            long now = System.nanoTime();
+            long until = Math.min(expires - java.util.concurrent.TimeUnit.SECONDS.toNanos(reserveSeconds),
+                    now + java.util.concurrent.TimeUnit.SECONDS.toNanos(idleSeconds));
+            if (idleSeconds > 0 && stopped && recorder.successful() && state.isSandboxOwned()
+                    && state.getSandboxId() != null && until > now) {
+                pool.offer(key, new SessionSandboxPool.Idle(state, options, expires, until));
+            } else {
+                super.shutdown();
             }
         }
 

@@ -34,6 +34,23 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** 参考 Swarm 的配置装配边界，业务数据不进入框架包，也不覆盖 SDK 内核类。 */
 @Component
 public class HarnessRuntimeFactory {
+    private final SessionSandboxPool sandboxes = new SessionSandboxPool();
+
+    /** 定时释放本节点空闲工作区。 */
+    public void reapSandboxes() {
+        sandboxes.reap(false);
+    }
+
+    /** 节点下线时关闭保留的连接。 */
+    @jakarta.annotation.PreDestroy
+    public void closeSandboxes() {
+        sandboxes.reap(true);
+    }
+
+    private final RuntimeCache<List<Capability>, SnapshotSkillRepository> repositories =
+            new RuntimeCache<>(64, Duration.ofMinutes(2));
+    private final RuntimeCache<Capability, Set<String>> catalogs =
+            new RuntimeCache<>(128, Duration.ofSeconds(30));
     private final AgentModelFactory models;
     private final AgentProperties properties;
     private final AgentSecrets secrets;
@@ -55,6 +72,7 @@ public class HarnessRuntimeFactory {
         this.conversations = conversations;
     }
 
+    /** 主备模型各自保留工具约束和输出协议。 */
     private Model observedModel(Model primary, PublishedAgent agent, RunRecorder recorder, boolean compaction) {
         Generation generation = agent.agent().generation();
         ModelConfig fallback = agent.fallbackModel();
@@ -68,6 +86,43 @@ public class HarnessRuntimeFactory {
         });
     }
 
+    /** 只缓存同一配置的目录校验结果，连接和工具白名单逐次隔离。 */
+    private void registerMcp(List<Capability> capabilities, Toolkit toolkit, List<AutoCloseable> resources) {
+        for (var c : capabilities)
+            if (c.kind() == CapabilityKind.MCP) {
+                var config = c.mcp();
+                var builder =
+                        McpClientBuilder.create(c.code())
+                                .streamableHttpTransport(config.url())
+                                .timeout(Duration.ofSeconds(30))
+                                .initializationTimeout(Duration.ofSeconds(15));
+                if (config.headers() != null)
+                    config.headers().forEach((k, v) -> builder.header(k, secrets.decrypt(v)));
+                McpClientWrapper client = builder.buildAsync().block(Duration.ofSeconds(20));
+                if (client == null)
+                    throw new IceeBootException(
+                            ResultCodeEnum.ERROR.getCode(),
+                            ResponseMessage.Agent.MCP_CONNECT_FAILED);
+                resources.add(client);
+                Set<String> names = catalogs.get(c, ignored -> {
+                    var tools = client.listTools().block(Duration.ofSeconds(15));
+                    if (tools == null) throw new IceeBootException(ResponseMessage.Agent.MCP_CONNECT_FAILED);
+                    Set<String> available = new HashSet<>();
+                    tools.forEach(tool -> available.add(tool.name()));
+                    return Set.copyOf(available);
+                });
+                if (!names.containsAll(config.allowedTools()))
+                    throw new IceeBootException(
+                            ResponseMessage.Agent.MCP_TOOL_NOT_FOUND.formatted(c.code()));
+                toolkit.registration()
+                        .mcpClient(client)
+                        .mcpToolNamePrefix(c.code() + "__")
+                        .enableTools(config.allowedTools())
+                        .apply();
+            }
+    }
+
+    /** 按发布版本装配本轮运行时，调用者身份和工具隔离。 */
     public HarnessAgent create(
             PublishedAgent p,
             Caller caller,
@@ -90,33 +145,7 @@ public class HarnessRuntimeFactory {
                                 p.agent().sandboxEnabled(),
                                 recorder::toolFailure));
         }
-        for (var c : p.capabilities())
-            if (c.kind() == CapabilityKind.MCP) {
-                var config = c.mcp();
-                var builder =
-                        McpClientBuilder.create(c.code())
-                                .streamableHttpTransport(config.url())
-                                .timeout(Duration.ofSeconds(30))
-                                .initializationTimeout(Duration.ofSeconds(15));
-                if (config.headers() != null)
-                    config.headers().forEach((k, v) -> builder.header(k, secrets.decrypt(v)));
-                McpClientWrapper client = builder.buildAsync().block(Duration.ofSeconds(20));
-                if (client == null)
-                    throw new IceeBootException(
-                            ResultCodeEnum.ERROR.getCode(),
-                            ResponseMessage.Agent.MCP_CONNECT_FAILED);
-                resources.add(client);
-                Set<String> names = new HashSet<>();
-                client.listTools().block(Duration.ofSeconds(15)).forEach(t -> names.add(t.name()));
-                if (!names.containsAll(config.allowedTools()))
-                    throw new IceeBootException(
-                            ResponseMessage.Agent.MCP_TOOL_NOT_FOUND.formatted(c.code()));
-                toolkit.registration()
-                        .mcpClient(client)
-                        .mcpToolNamePrefix(c.code() + "__")
-                        .enableTools(config.allowedTools())
-                        .apply();
-            }
+        registerMcp(p.capabilities(), toolkit, resources);
         for (var child : p.children()) {
             // 每次成员调用创建独立 Harness 与账本，避免工具注册时提前构建或复用已结束的调用身份。
             toolkit.registerAgentTool(
@@ -269,11 +298,13 @@ public class HarnessRuntimeFactory {
                         .enableAgentTracingLog(false)
                         .middleware(recorder);
         var contextPolicy = properties.getContext();
-        builder.compaction(io.agentscope.harness.agent.memory.compaction.CompactionConfig.builder()
-                .triggerTokens(contextPolicy.getCompactTriggerTokens()).reserved(4096)
-                .keepTokens(contextPolicy.getKeepRecentTokens()).keepMessages(10)
+        var limits = ContextBudget.calculate(p, contextPolicy);
+        var compaction = io.agentscope.harness.agent.memory.compaction.CompactionConfig.builder()
+                .triggerTokens(limits.trigger()).keepTokens(limits.keep()).keepMessages(10)
                 .model(observedModel(primary, p, recorder, true))
-                .flushBeforeCompact(false).build());
+                .flushBeforeCompact(false).build();
+        var recovery = new ContextRecovery(compaction, limits.keep());
+        builder.contextPolicy(limits.policy()).compaction(compaction).middleware(recovery);
         if (p.agent().sandboxEnabled()) {
             // 文件引用跨沙箱生命周期保留，数据库存储仍按三元组隔离并加密。
             builder.filesystemRoute(ToolResultFileStore.PATH,
@@ -292,7 +323,7 @@ public class HarnessRuntimeFactory {
         if(p.agent().sandboxEnabled() && recorder.files()!=null) builder.artifactDeliveryTarget(recorder.files().delivery(recorder));
         List<Capability> skills =
                 p.capabilities().stream().filter(c -> c.kind() == CapabilityKind.SKILL).toList();
-        if (!skills.isEmpty()) builder.skillRepository(new SnapshotSkillRepository(skills));
+        if (!skills.isEmpty()) builder.skillRepository(repositories.get(skills, SnapshotSkillRepository::new));
         if (p.agent().planMode()) builder.enablePlanMode().enableTaskList();
         if (p.agent().sandboxEnabled()) {
             var e2b = properties.getE2b();
@@ -322,11 +353,14 @@ public class HarnessRuntimeFactory {
             if (p.agent().environment() != null)
                 p.agent().environment().forEach((k, v) -> env.put(k, secrets.decrypt(v)));
             workspace.setEnvironment(env);
-            E2bFilesystemSpec spec =
-                    new ReleasedE2bFilesystemSpec().observe(recorder, sandbox -> {
-                        if(recorder.files()!=null) recorder.files().stage(sandbox,recorder);
-                    })
-                            .apiKey(e2b.getApiKey())
+            var key = new SessionSandboxPool.Key(caller.userId(), session, p.agent().id(),
+                    p.releaseId(), template.sandbox().templateId());
+            var filesystem = new ReleasedE2bFilesystemSpec().observe(recorder, sandbox -> {
+                if (recorder.files() != null) recorder.files().stage(sandbox, recorder);
+            });
+            filesystem.configure(sandboxes, key, template.sandbox(), properties.getExecutionTimeoutSeconds());
+            resources.add(filesystem::release);
+            E2bFilesystemSpec spec = filesystem.apiKey(e2b.getApiKey())
                             .apiBaseUrl(e2b.getApiBaseUrl())
                             .domain(e2b.getDomain())
                             .templateId(template.sandbox().templateId())
@@ -341,6 +375,7 @@ public class HarnessRuntimeFactory {
             builder.filesystem(spec);
         } else builder.disableFilesystemTools().disableShellTool();
         var agent = builder.build();
+        recovery.bind(agent);
         try {
             // 使用 SDK 原子会话更新接口，在执行和权限引擎创建前替换历史白名单。
             agent.getDelegate().replacePermissionContext(caller.userId(), session, permissions.build());

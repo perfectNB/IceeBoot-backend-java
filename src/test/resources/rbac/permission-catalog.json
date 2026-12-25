@@ -1937,5 +1937,33 @@
     "name": "审核指定用户画像候选",
     "code": "ai:memory:user-review:api",
     "parentCode": "ai:memory"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{code}/runs",
+    "name": "提交智能体任务",
+    "code": "ai:run:submit:api",
+    "parentCode": "ai:run"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{code}/runs/{runId}",
+    "name": "查询智能体任务",
+    "code": "ai:run:status:api",
+    "parentCode": "ai:run"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{code}/runs/{runId}/events",
+    "name": "续接智能体输出",
+    "code": "ai:run:events:api",
+    "parentCode": "ai:run"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{code}/runs/{runId}/cancel",
+    "name": "停止智能体任务",
+    "code": "ai:run:stop:api",
+    "parentCode": "ai:run"
   }
 ]

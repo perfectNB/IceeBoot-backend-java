@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** 本节点执行控制；取消标志持久化，其他节点通过心跳轮询接收。 */
 @Component
 public class AgentRunControl implements AutoCloseable {
+    private static final long RENEW_INTERVAL = TimeUnit.SECONDS.toNanos(10);
+    private static final long RENEW_DEADLINE = TimeUnit.SECONDS.toNanos(50);
     private final IAgentPersistenceService store;
     private final AgentProperties properties;
     private final Semaphore capacity;
@@ -47,13 +49,26 @@ public class AgentRunControl implements AutoCloseable {
         capacity.release();
     }
 
+    /** 无会话的模型调用只检查取消状态。 */
     public Registration register(String id) {
+        return register(id, () -> true);
+    }
+
+    /** 每十秒按持有人续租，持续无法确认租约时主动停止。 */
+    public Registration register(String id, java.util.function.BooleanSupplier renew) {
+        var renewedAt = new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
         Registration entry = new Registration(id);
         running.put(id, entry);
         entry.poll =
                 monitor.scheduleWithFixedDelay(
                         () -> {
                             try {
+                                long elapsed = System.nanoTime() - renewedAt.get();
+                                if (elapsed >= RENEW_DEADLINE) entry.cancel();
+                                else if (elapsed >= RENEW_INTERVAL) {
+                                    if (!renew.getAsBoolean()) entry.cancel();
+                                    else renewedAt.set(System.nanoTime());
+                                }
                                 if (store.cancellationRequested(id)) entry.cancel();
                                 else store.heartbeat(id);
                             } catch (RuntimeException error) {

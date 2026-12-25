@@ -10,6 +10,9 @@ import org.springframework.stereotype.Component;
 @org.springframework.validation.annotation.Validated
 @ConfigurationProperties(prefix = "iceeboot.agent")
 public class AgentProperties {
+    /** 业务端按智能体编码显式授权，未配置时仅超级管理员可调用。 */
+    private java.util.Map<String, String> invocationPermissions = new java.util.LinkedHashMap<>();
+
     @lombok.ToString.Exclude private String encryptionKey = "";
 
     /** 当前写入使用的密钥标识；更换密钥时必须同时更换标识。 */
@@ -75,7 +78,7 @@ public class AgentProperties {
     public static class Context {
         /** 超过阈值时由 SDK 将较早对话摘要化，数据库展示记录不受影响。 */
         @jakarta.validation.constraints.Min(4096)
-        private int compactTriggerTokens = 24000;
+        private int compactTriggerTokens = Integer.MAX_VALUE;
         @jakarta.validation.constraints.Min(1024)
         private int keepRecentTokens = 8000;
         @jakarta.validation.constraints.Min(1024)

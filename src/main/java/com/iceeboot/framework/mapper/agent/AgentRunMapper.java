@@ -21,8 +21,13 @@ public interface AgentRunMapper extends BaseMapper<AgentRunDO> {
                     + " status='RUNNING' AND del_flag=0")
     int requestCancellation(@org.apache.ibatis.annotations.Param("id") String id);
 
-    @org.apache.ibatis.annotations.Select(
-            "SELECT cancel_requested FROM t_agent_run WHERE id=#{id} AND del_flag=0")
+    /** 合并读取执行与回执的取消信号，覆盖执行登记前收到的停止请求。 */
+    @org.apache.ibatis.annotations.Select("""
+            SELECT CASE WHEN r.cancel_requested=TRUE OR j.cancel_requested=1
+                         OR j.status IN ('INTERRUPTED','FAILED') THEN TRUE ELSE FALSE END
+            FROM t_agent_run r LEFT JOIN t_agent_job j ON j.run_id=r.id
+            WHERE r.id=#{id} AND r.del_flag=0
+            """)
     Boolean cancellationRequested(@org.apache.ibatis.annotations.Param("id") String id);
 
     @org.apache.ibatis.annotations.Update(

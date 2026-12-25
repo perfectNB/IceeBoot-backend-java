@@ -137,6 +137,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
         };
     }
 
+    /** 保存能力与对应的运行配置。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public long saveCapability(Capability c) {
@@ -206,6 +207,8 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 row.setEnabled(c.enabled());
                 row.setTemplateId(c.sandbox().templateId());
                 row.setTimeoutSeconds(c.sandbox().timeoutSeconds());
+                row.setIdleSeconds(c.sandbox().idleSeconds());
+                row.setLazyStart(c.sandbox().lazyStart());
                 saveDetail(sandboxes, row, c.id() == null);
             }
             case KNOWLEDGE -> {
@@ -304,6 +307,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 null);
     }
 
+    /** 还原模板的启动和复用策略。 */
     private Capability sandbox(AgentSandboxTemplateDO r) {
         return new Capability(
                 r.getId(),
@@ -315,7 +319,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 null,
                 null,
                 null,
-                new SandboxConfig(r.getTemplateId(), r.getTimeoutSeconds()));
+                new SandboxConfig(r.getTemplateId(), r.getTimeoutSeconds(), r.getIdleSeconds(), r.isLazyStart()));
     }
 
     private Capability knowledge(AgentKnowledgeDO r) {

@@ -19,4 +19,12 @@ public class AgentSandboxConfigDTO {
     @Min(60)
     @Max(3600)
     private Integer timeoutSeconds;
+
+    @Schema(description = "空闲保留秒数，0 表示每轮释放")
+    @Min(0)
+    @Max(600)
+    private int idleSeconds;
+
+    @Schema(description = "按需启动沙箱")
+    private boolean lazyStart;
 }

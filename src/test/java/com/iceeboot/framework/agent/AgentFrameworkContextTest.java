@@ -57,6 +57,18 @@ class AgentFrameworkContextTest {
             return data;
         }
 
+        /** 模拟启动器注入的数据库模板。 */
+        @Bean
+        JdbcTemplate jdbcTemplate(DataSource source) {
+            return new JdbcTemplate(source);
+        }
+
+        /** 业务调用和控制台使用相同的 Bean Validation。 */
+        @Bean
+        org.springframework.validation.beanvalidation.LocalValidatorFactoryBean validator() {
+            return new org.springframework.validation.beanvalidation.LocalValidatorFactoryBean();
+        }
+
         @Bean
         ObjectMapper objectMapper() {
             return new ObjectMapper().findAndRegisterModules();

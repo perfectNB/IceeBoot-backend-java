@@ -21,6 +21,7 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class AgentConversationServiceImpl implements IAgentConversationService {
+    private static final long LEASE_MILLIS = 60000L;
     private final AgentConversationMapper mapper;
     private final MemoryTurnService memory;
     private final AgentProperties properties;
@@ -87,12 +88,21 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
         Collections.reverse(rows);
         return rows;
     }
+    /** 续租失败时通知运行时终止旧任务。 */
+    @Override
+    public boolean renew(AgentSessionDO session, String run) {
+        long now = System.currentTimeMillis();
+        return mapper.renew(session.getAgentId(), session.getUserId(), session.getSessionId(),
+                run, now, now + LEASE_MILLIS) == 1;
+    }
+
+    /** 先获得会话租约，再记录消息。 */
     @Override
     @Transactional
     public void begin(AgentSessionDO session,String run,String input) {
         long now=System.currentTimeMillis();
         if (mapper.acquire(session.getAgentId(),session.getUserId(),session.getSessionId(),run,now,
-                now+(properties.getExecutionTimeoutSeconds()+60L)*1000L,input.substring(0,Math.min(120,input.length())))!=1)
+                now + LEASE_MILLIS,input.substring(0,Math.min(120,input.length())))!=1)
             throw new IceeBootException(409,ResponseMessage.Agent.EXECUTION_SESSION_BUSY);
         mapper.interruptPending(session.getAgentId(),session.getUserId(),session.getSessionId());
         for (String role : List.of("user","assistant")) {
@@ -112,10 +122,12 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
         return memory.prepare(release, user);
     }
 
+    /** 提交回复与记忆前锁定当前租约，旧节点不能覆盖接管结果。 */
     @Override
     @Transactional
     public void finishWithMemory(AgentSessionDO session, String run, String output,
             Turn turn) {
+        if (!renew(session, run)) throw new IceeBootException(409, ResponseMessage.Agent.EXECUTION_SESSION_BUSY);
         mapper.finish(session.getAgentId(), session.getUserId(), session.getSessionId(), run, output, "SUCCEEDED");
         memory.enqueue(session, run, turn);
     }

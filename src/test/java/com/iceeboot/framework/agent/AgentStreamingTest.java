@@ -222,4 +222,121 @@ class AgentStreamingTest {
         assertThat(AgentProgressPreview.text("password=private-password token=private-token Bearer private-bearer")).doesNotContain("private-password", "private-token", "private-bearer");
         assertThat(AgentProgressPreview.text("x".repeat(10000))).hasSizeLessThan(2100).contains("截断");
     }
+
+    /** 复用真实存储和流式运行时，仅替换上游模型。 */
+    private com.iceeboot.framework.service.agent.IAgentJobService jobs() {
+        var codec = new com.iceeboot.framework.service.agent.support.AgentJsonCodec(f.json);
+        var storage = new com.iceeboot.framework.service.agent.impl.AgentJobStorage(f.jdbc, codec, f.secrets);
+        return new com.iceeboot.framework.service.agent.impl.AgentJobServiceImpl(storage, codec, execution);
+    }
+
+    /** 断开观察者后任务仍继续，重试不重复生成，游标能落在批次内部。 */
+    @Test
+    void backgroundExecutionSurvivesDisconnectAndReplaysAcrossReaders() {
+        publish("replay");
+        Sinks.Empty<Void> gate = Sinks.empty();
+        when(models.create(any(), any())).thenReturn(streaming(Flux.concat(
+                Flux.just(chunk("第一段", null)), gate.asMono().thenMany(Flux.just(chunk("第二段", "stop"))))));
+        var service = jobs();
+        var caller = new Caller("1", "token");
+        var input = new InvokeRequest("继续", "session_resume");
+        var job = service.submit("replay", "req1", input, caller);
+        String id = job.runId();
+        var first = service.events("replay", id, 0, caller)
+                .filter(event -> event.type() == AgentProgressType.TEXT_DELTA).blockFirst(Duration.ofSeconds(10));
+        assertThat(first.text()).isEqualTo("第一段");
+        assertThat(first.rootRunId()).isEqualTo(id);
+        var secondNode = jobs();
+        assertThat(secondNode.submit("replay", "req1", input, caller).runId()).isEqualTo(id);
+        assertThatThrownBy(() -> secondNode.submit("replay", "req1", new InvokeRequest("不同", null), caller))
+                .hasMessageContaining("请求标识");
+        assertThatThrownBy(() -> service.cancel("replay", id, new Caller("2", "another")))
+                .hasMessageContaining("不存在");
+        assertThatThrownBy(() -> service.events("other", id, 0, caller)).hasMessageContaining("不存在");
+        gate.tryEmitEmpty();
+        var remaining = secondNode.events("replay", id, first.sequence(), caller)
+                .collectList().block(Duration.ofSeconds(10));
+        assertThat(remaining).isNotEmpty().allMatch(event -> event.sequence() > first.sequence());
+        assertThat(remaining.getLast().type()).isEqualTo(AgentProgressType.RUN_FINISHED);
+        assertThat(remaining.getLast().text()).isEqualTo("第一段第二段");
+        var done = service.status("replay", id, caller);
+        assertThat(done.status()).isEqualTo("SUCCEEDED");
+        assertThat(service.events("replay", id, done.lastSequence(), caller).collectList()
+                .block(Duration.ofSeconds(2))).isEmpty();
+        assertThat(f.jdbc.queryForList("SELECT payload FROM t_agent_job_chunk", String.class))
+                .isNotEmpty().allMatch(text -> text.startsWith("enc:") && !text.contains("第一段"));
+        verify(models, times(1)).create(any(), any());
+    }
+
+    /** 从另一执行控制器写入取消标记，原节点心跳应终止执行。 */
+    @Test
+    void remoteCancellationStopsTheProducer() {
+        publish("remote_stop");
+        when(models.create(any(), any())).thenReturn(streaming(Flux.concat(
+                Flux.just(chunk("等待", null)), Flux.never())));
+        var service = jobs();
+        var caller = new Caller("1", "token");
+        var job = service.submit("remote_stop", "stop", new InvokeRequest("测试", "stop_session"), caller);
+        var first = service.events("remote_stop", job.runId(), 0, caller)
+                .filter(event -> event.type() == AgentProgressType.TEXT_DELTA).blockFirst(Duration.ofSeconds(10));
+        try (var remote = new AgentRunControl(f.store, f.properties)) {
+            remote.cancel(job.runId());
+        }
+        var last = service.events("remote_stop", job.runId(), first.sequence(), caller).blockLast(Duration.ofSeconds(10));
+        assertThat(last.status()).isEqualTo("CANCELLED");
+        assertThat(service.status("remote_stop", job.runId(), caller).status()).isEqualTo("CANCELLED");
+    }
+
+    /** 只有当前租约持有人能续租，已失效的任务不得重新获得所有权。 */
+    @Test
+    void sessionLeaseIsFencedByOwnerAndExpiry() {
+        var agent = publish("lease");
+        var service = f.conversations();
+        var session = service.open(agent.agent().id(), "1", "lease_session", agent, "租约");
+        service.begin(session, "current", "测试");
+        assertThat(service.renew(session, "other")).isFalse();
+        assertThat(service.renew(session, "current")).isTrue();
+        f.jdbc.update("UPDATE t_agent_session SET lease_until=1");
+        assertThat(service.renew(session, "current")).isFalse();
+        service.begin(session, "next", "接管");
+        service.release(session, "current");
+        assertThat(service.renew(session, "next")).isTrue();
+    }
+
+    /** 发布新模板后按需启动，纯文本对话不访问真实云端。 */
+    @Test
+    void lazySandboxSkipsCloudForTextOnlyTurns() {
+        var cloud = f.properties.getE2b();
+        cloud.setApiKey("test-key");
+        cloud.setApiBaseUrl("http://127.0.0.1:1");
+        cloud.setDomain("example.invalid");
+        var template = f.configs.saveCapability(new Capability(null, CapabilityKind.SANDBOX,
+                "lazy_template", "模板", "", true, null, null, null,
+                new SandboxConfig("test-template", 600, 60, true)));
+        var agent = f.publish(f.save("lazy_chat", f.model().id(), List.of(), List.of(),
+                List.of(), List.of(), true, template.id()));
+        assertThat(agent.capabilities().getFirst().sandbox().idleSeconds()).isEqualTo(60);
+        when(models.create(any(), any())).thenReturn(streaming(Flux.just(chunk("无需执行脚本", "stop"))));
+        assertThat(execution.invoke("lazy_chat", new InvokeRequest("你好", "lazy_session"),
+                new Caller("1", "token")).output()).isEqualTo("无需执行脚本");
+    }
+
+    /** 回收过期事件但保留请求号，异常退出的执行不得重放。 */
+    @Test
+    void sweepInterruptsOrphansAndOnlyExpiresOldEvents() {
+        var storage = new com.iceeboot.framework.service.agent.impl.AgentJobStorage(f.jdbc,
+                new com.iceeboot.framework.service.agent.support.AgentJsonCodec(f.json), f.secrets);
+        storage.insert("orphan", "1", "chat", "session", "request1", "hash1");
+        storage.insert("fresh", "1", "chat", "session", "request2", "hash2");
+        storage.insert("old", "1", "chat", "session", "request3", "hash3");
+        storage.append("old", List.of(new AgentProgress(1, AgentProgressType.RUN_FINISHED, "old",
+                "old", "", "chat", "", "完成", "", "", "SUCCEEDED", 1)), "SUCCEEDED");
+        f.jdbc.update("UPDATE t_agent_job SET updated_at=TIMESTAMPADD(DAY,-2,CURRENT_TIMESTAMP) WHERE run_id<>'fresh'");
+        storage.sweep();
+        storage.sweep();
+        assertThat(storage.require("1", "chat", "orphan").status()).isEqualTo("INTERRUPTED");
+        assertThat(storage.require("1", "chat", "fresh").status()).isEqualTo("RUNNING");
+        assertThat(storage.duplicate("1", "request3", "hash3").status()).isEqualTo("SUCCEEDED");
+        assertThat(storage.read("old", 0)).isEmpty();
+    }
 }

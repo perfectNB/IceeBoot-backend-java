@@ -365,6 +365,10 @@ public class ResponseMessage {
         public static final String SKILL_IMPORT_DOWNLOAD = "GitHub归档下载失败，请检查仓库可访问性、分支、限流和网络连接后重试";
         public static final String SKILL_IMPORT_DUPLICATE = "导入列表存在重复编码，请修改编码后重试";
         public static final String SESSION_NOT_FOUND = "会话不存在或无权访问";
+        public static final String CONTEXT_TOO_LARGE = "输入超出模型可用上下文，请缩短输入或调整模型输出上限";
+        public static final String REQUEST_CONFLICT = "请求标识已用于其他输入";
+        public static final String INVALID_INVOCATION = "智能体调用参数无效";
+        public static final String CALL_FORBIDDEN = "未授权调用该智能体";
         public static final String RUN_NOT_FOUND = "执行记录不存在";
         public static final String RUN_CREATE_FAILED = "创建执行记录失败";
         public static final String MODEL_CALL_RECORD_FAILED = "写入模型调用记录失败";

@@ -12,5 +12,15 @@ public interface AgentDefinitionMapper extends BaseMapper<AgentDefinitionDO> {
     java.util.List<AgentDefinitionDO> selectWithStats(
             @Param("id") Long id, @Param("code") String code);
 
+    /** 执行入口无需扫描历史用量。 */
+    @org.apache.ibatis.annotations.Select("""
+            SELECT a.*, COALESCE(p.version,0) active_version, 0 call_count,
+                   0 total_input_tokens, 0 total_output_tokens, 0 total_cached_tokens
+            FROM t_agent_definition a
+            LEFT JOIN t_agent_release p ON p.id=a.active_release_id AND p.del_flag=0
+            WHERE a.code=#{code} AND a.del_flag=0
+            """)
+    java.util.Optional<AgentDefinitionDO> selectForExecution(@Param("code") String code);
+
     Long lockById(@Param("id") long id);
 }

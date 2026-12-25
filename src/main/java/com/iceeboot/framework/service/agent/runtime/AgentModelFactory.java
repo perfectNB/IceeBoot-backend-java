@@ -21,14 +21,21 @@ public class AgentModelFactory {
     static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120);
 
     private final AgentSecrets secrets;
+    private final RuntimeCache<ModelKey, Model> clients = new RuntimeCache<>(64, Duration.ofMinutes(3));
+
+    /** 包含加密凭据、协议及生成参数，配置变化立即换用新客户端。
+     * @author CodeIcee
+     */
+    private record ModelKey(ModelConfig model, Generation overrides) {}
 
     public AgentModelFactory(AgentSecrets secrets) {
         this.secrets = secrets;
     }
 
+    /** 只共享底层模型，观测器仍绑定单次执行。 */
     public Model create(ModelConfig m, Generation overrides) {
         try {
-            return createClient(m, overrides);
+            return clients.get(new ModelKey(m, overrides), key -> createClient(key.model(), key.overrides()));
         } catch (IceeBootException e) {
             throw e;
         } catch (RuntimeException e) {

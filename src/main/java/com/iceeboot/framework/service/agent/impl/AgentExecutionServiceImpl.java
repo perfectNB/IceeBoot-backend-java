@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Service
 public class AgentExecutionServiceImpl implements IAgentExecutionService {
     private final IAgentPersistenceService store;
+    private final RuntimeCache<String, PublishedAgent> releases = new RuntimeCache<>(64, Duration.ofSeconds(60));
     private final HarnessRuntimeFactory harness;
     private final AgentModelFactory models;
     private final AgentProperties properties;
@@ -54,15 +55,24 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
         this.files = files;
     }
 
+    /** 同步调用沿用即时编号。 */
     @Override
     public InvokeResult invoke(String code, InvokeRequest request, Caller caller) {
-        return invoke(code, request, caller, event -> {});
+        return invoke(code, request, caller, event -> {}, null);
     }
 
+    /** 传统流式接口继续随连接关闭而取消。 */
     @Override
     public reactor.core.publisher.Flux<AgentProgress> stream(String code, InvokeRequest request, Caller caller) {
+        return background(code, request, caller, null);
+    }
+
+    /** 统一实时调用和后台任务的事件生成，订阅生命周期由上层决定。 */
+    @Override
+    public reactor.core.publisher.Flux<AgentProgress> background(
+            String code, InvokeRequest request, Caller caller, String runId) {
         return reactor.core.publisher.Flux.defer(() -> {
-            var root = new java.util.concurrent.atomic.AtomicReference<String>();
+            var root = new java.util.concurrent.atomic.AtomicReference<String>(runId);
             var finished = new java.util.concurrent.atomic.AtomicBoolean();
             var sequence = new java.util.concurrent.atomic.AtomicLong();
             var cancellationSent = new java.util.concurrent.atomic.AtomicBoolean();
@@ -83,7 +93,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                         sequence.set(event.sequence());
                         sink.next(event);
                         if (sink.isCancelled()) disconnect.run();
-                    });
+                    }, runId);
                     finished.set(true);
                     AgentProgress done = new AgentProgress(sequence.incrementAndGet(), AgentProgressType.RUN_FINISHED,
                             result.runId(), result.runId(), "", code, "回答已完成", result.output(), "", "", "SUCCEEDED", System.currentTimeMillis());
@@ -115,7 +125,8 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
         });
     }
 
-    private InvokeResult invoke(String code, InvokeRequest request, Caller caller, java.util.function.Consumer<AgentProgress> listener) {
+    /** 每轮独立构造身份、工具权限和执行账本。 */
+    private InvokeResult invoke(String code, InvokeRequest request, Caller caller, java.util.function.Consumer<AgentProgress> listener, String runId) {
         control.acquire();
         List<AutoCloseable> resources = new CopyOnWriteArrayList<>();
         RunRecorder recorder = null;
@@ -130,14 +141,14 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
             String session = request.sessionId() == null || request.sessionId().isBlank()
                     ? UUID.randomUUID().toString() : request.sessionId();
             conversation = conversations.open(view.draft().id(),caller.userId(),session,
-                    store.release(view.activeReleaseId()),request.input());
-            PublishedAgent p = store.release(conversation.getReleaseId());
+                    release(view.activeReleaseId()),request.input());
+            PublishedAgent p = release(conversation.getReleaseId());
             if (!p.agent().enabled())
                 throw new IceeBootException(ResponseMessage.Agent.AGENT_RELEASE_DISABLED);
             AtomicInteger budget = new AtomicInteger(properties.getMaxModelRequestsPerRun());
             recorder =
                     new RunRecorder(
-                            null,
+                            runId,
                             "",
                             p,
                             caller,
@@ -159,13 +170,17 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
             conversations.begin(conversation,turnId,request.input());
             turnStarted = true;
             List<Msg> input = List.of(new UserMessage(request.input()));
+            recorder.start(input);
+            var heldSession = conversation;
+            String owner = recorder.id;
+            registration = control.register(owner, () -> conversations.renew(heldSession, owner));
+            if (runId != null && store.cancellationRequested(owner)) control.cancel(owner);
+            registration.check();
             var memory = Turn.EMPTY;
             if (caller.accessToken() != null && !request.input().startsWith(AgentRecoveryServiceImpl.RECOVERY_PREFIX)) {
                 memory = conversations.prepareMemory(p, caller.userId());
             }
             recorder.useMemory(memory.context(), input.get(0).getId());
-            recorder.start(input);
-            registration = control.register(recorder.id);
             registration.check();
             recorder.beginStage("ENVIRONMENT", "首次模型调用前准备（含上下文恢复）");
             recorder.beginStage("ATTACHMENTS_LOAD", "读取本轮附件");
@@ -249,6 +264,12 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
                 control.release();
             }
         }
+    }
+
+    /** 只缓存不可变发布快照，每次仍读取当前发布指针和会话绑定。 */
+    private PublishedAgent release(String id) {
+        if (id == null || id.isBlank()) return store.release(id);
+        return releases.get(id, store::release);
     }
 
     /** 直接模型调用使用相同的额度和账本，不装配 Agent 工具。 */

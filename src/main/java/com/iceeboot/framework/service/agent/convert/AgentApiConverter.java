@@ -121,6 +121,7 @@ public class AgentApiConverter {
         return result;
     }
 
+    /** 随模板发布沙箱启动和回收配置。 */
     public Capability capability(AgentSandboxTemplateDTO request, Long id) {
         return new Capability(
                 id,
@@ -132,7 +133,8 @@ public class AgentApiConverter {
                 null,
                 null,
                 null,
-                new SandboxConfig(request.getTemplateId(), request.getTimeoutSeconds()));
+                new SandboxConfig(request.getTemplateId(), request.getTimeoutSeconds(),
+                        request.getIdleSeconds(), request.isLazyStart()));
     }
 
     public AgentSandboxTemplateVO sandboxVO(Capability value) {

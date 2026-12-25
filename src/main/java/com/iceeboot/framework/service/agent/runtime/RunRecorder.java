@@ -23,7 +23,7 @@ import java.util.function.Function;
 
 /** 每个 Agent 调用拥有独立账本；流内 usage 采用最后有效快照，每个模型请求只入账一次。 */
 public final class RunRecorder implements MiddlewareBase {
-    public final String id = UUID.randomUUID().toString();
+    public final String id;
     public final String rootId;
     private final String parentId;
     private final PublishedAgent snapshot;
@@ -196,6 +196,7 @@ public final class RunRecorder implements MiddlewareBase {
                 com.iceeboot.framework.service.agent.support.AgentDiagnostics.traceId());
     }
 
+    /** 根任务可预分配执行编号，子调用始终独立记账。 */
     private RunRecorder(
             String rootId,
             String parentId,
@@ -205,6 +206,11 @@ public final class RunRecorder implements MiddlewareBase {
             AtomicInteger budget,
             Runnable acquireQuota,
             String traceId) {
+        if (rootId != null && (parentId == null || parentId.isBlank())) {
+            this.id = rootId;
+        } else {
+            this.id = UUID.randomUUID().toString();
+        }
         this.acquireQuota = acquireQuota;
         this.traceId = traceId;
         this.rootId = rootId == null ? id : rootId;
@@ -277,6 +283,14 @@ public final class RunRecorder implements MiddlewareBase {
         finish("FAILED", ResponseMessage.Agent.EXECUTION_FAILED);
     }
 
+    private volatile boolean successful;
+
+    /** 成功结束的执行才允许交还沙箱。 */
+    boolean successful() {
+        return successful;
+    }
+
+    /** 只记录一次终态。 */
     public void finish(String status, String error) {
         synchronized (sequence) {
             if (started.get() && ended.compareAndSet(false, true)) {
@@ -284,6 +298,7 @@ public final class RunRecorder implements MiddlewareBase {
                 for(String key:List.copyOf(reasoning.keySet())) completeReasoning(key,status);
                 if (!status.equals("SUCCEEDED") && output.isEmpty()) output = partialOutput();
                 store.finishRun(id, status, output, error);
+                successful = "SUCCEEDED".equals(status);
                 progress(AgentProgressType.AGENT_FINISHED, snapshot.agent().name() + (status.equals("SUCCEEDED") ? " · 处理完成" : " · " + error),
                         parentId.isEmpty() ? "" : com.iceeboot.framework.service.agent.support.AgentProgressPreview.text(output), "", "", status);
                 progressClosed = true;
@@ -304,6 +319,7 @@ public final class RunRecorder implements MiddlewareBase {
         BeforeResponseFailure(Throwable cause) { super(cause); }
     }
 
+    /** 记录实际请求和消耗，备用模型发送前复核预算。 */
     Model observe(Model delegate, ModelConfig connection, boolean compaction, BackupRequest backup) {
         return new Model() {
             @Override
@@ -332,6 +348,11 @@ public final class RunRecorder implements MiddlewareBase {
                 return Flux.defer(
                         () -> {
                             if (sessionLease != null) sessionLease.capture();
+                            var input = withMemory(messages, compaction);
+                            if (connection != null && connection == snapshot.fallbackModel()) {
+                                ContextBudget.check(connection, snapshot.agent().generation(),
+                                        new io.agentscope.core.middleware.ModelCallInput(input, tools, options, delegate));
+                            }
                             if (modelBudget.decrementAndGet() < 0)
                                 return Flux.error(
                                         new IceeBootException(
@@ -370,7 +391,6 @@ public final class RunRecorder implements MiddlewareBase {
                                                     u == null ? 0L : (long)u.getOutputTokens(),cached,u != null);
                                         }
                                     };
-                            var input = withMemory(messages, compaction);
                             AtomicBoolean receivedResponse = new AtomicBoolean();
                             Flux<ChatResponse> responses = Flux.defer(() -> delegate.stream(input, tools, options));
                             if (backup != null) {

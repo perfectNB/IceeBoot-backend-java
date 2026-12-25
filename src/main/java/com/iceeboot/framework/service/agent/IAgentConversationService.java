@@ -10,6 +10,9 @@ public interface IAgentConversationService {
     AgentSessionDO require(long agent, String user, String session);
     List<AgentSessionDO> sessions(long agent, String user, int offset);
     List<AgentMessageDO> messages(long agent, String user, String session, long before);
+    /** 执行中按持有人续租。 */
+    boolean renew(AgentSessionDO session, String run);
+
     void begin(AgentSessionDO session, String run, String input);
     Turn prepareMemory(PublishedAgent release, String user);
     void finishWithMemory(AgentSessionDO session, String run, String output,

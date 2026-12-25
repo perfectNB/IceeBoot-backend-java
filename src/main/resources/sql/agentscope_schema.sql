@@ -94,6 +94,8 @@ CREATE TABLE IF NOT EXISTS t_agent_sandbox_template (
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     template_id VARCHAR(200) NOT NULL,
     timeout_seconds INT,
+    idle_seconds INT NOT NULL DEFAULT 0,
+    lazy_start TINYINT NOT NULL DEFAULT 0,
     create_by VARCHAR(64),
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_by VARCHAR(64),
@@ -407,3 +409,24 @@ CREATE TABLE IF NOT EXISTS t_agent_memory_change (
  CONSTRAINT ck_memory_change_origin CHECK (origin IN ('MODEL','USER','ADMIN')),
  CONSTRAINT ck_memory_change_status CHECK (status IN ('PENDING','APPLIED','REJECTED','STALE','NO_CHANGE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS t_agent_job (
+    run_id VARCHAR(36) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    agent_code VARCHAR(128) NOT NULL,
+    request_id VARCHAR(64) NOT NULL,
+    fingerprint VARCHAR(64) NOT NULL,
+    session_id VARCHAR(100) NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    cancel_requested INT NOT NULL DEFAULT 0,
+    last_sequence BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_agent_request(user_id,request_id),
+    KEY idx_job_status(status,updated_at)
+);
+CREATE TABLE IF NOT EXISTS t_agent_job_chunk (
+    run_id VARCHAR(36) NOT NULL,
+    last_sequence BIGINT NOT NULL,
+    payload LONGTEXT NOT NULL,
+    PRIMARY KEY(run_id,last_sequence)
+);

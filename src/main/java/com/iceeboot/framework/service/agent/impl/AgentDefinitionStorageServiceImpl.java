@@ -44,10 +44,10 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
                 .orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.AGENT_NOT_FOUND));
     }
 
+    /** 按编码调用不加载统计字段。 */
     @Override
     public AgentView agentByCode(String code) {
-        return agents.selectWithStats(null, code).stream()
-                .findFirst()
+        return agents.selectForExecution(code)
                 .map(this::view)
                 .orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.AGENT_NOT_FOUND));
     }

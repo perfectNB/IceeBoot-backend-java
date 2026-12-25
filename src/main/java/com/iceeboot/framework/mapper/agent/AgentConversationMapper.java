@@ -7,6 +7,15 @@ import java.util.List;
 /** 按会话归属访问消息与 SDK 原子状态。 */
 @Mapper
 public interface AgentConversationMapper {
+    /** 旧执行不能续租已过期或已易主的会话。 */
+    @Update("""
+            UPDATE t_agent_session SET lease_until=#{until}
+            WHERE agent_id=#{agent} AND user_id=#{user} AND session_id=#{session}
+            AND owner=#{owner} AND lease_until>#{now}
+            """)
+    int renew(@Param("agent") long agent, @Param("user") String user, @Param("session") String session,
+              @Param("owner") String owner, @Param("now") long now, @Param("until") long until);
+
     @Select("SELECT * FROM t_agent_message WHERE agent_id=#{agent} AND user_id=#{user} AND session_id=#{session} AND run_id=#{run} ORDER BY id")
     List<AgentMessageDO> turn(@Param("agent") long agent,@Param("user") String user,@Param("session") String session,@Param("run") String run);
     @Insert("INSERT INTO t_agent_progress(root_run_id,sequence_no,payload) VALUES(#{root},#{sequence},#{payload})")
@@ -71,7 +80,7 @@ public interface AgentConversationMapper {
 
     @Update("""
             UPDATE t_agent_message SET content=#{content},status=#{status} WHERE agent_id=#{agent} AND
-            user_id=#{user} AND session_id=#{session} AND run_id=#{run} AND role='assistant'
+            user_id=#{user} AND session_id=#{session} AND run_id=#{run} AND role='assistant' AND status='RUNNING'
             """)
     int finish(@Param("agent") long agent,
             @Param("user") String user,
