@@ -14,6 +14,7 @@ import com.iceeboot.framework.service.agent.support.AgentJsonCodec;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +40,7 @@ public class AgentRunStorageServiceImpl implements IAgentRunStorageService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void startRun(
             String id, String root, String parent, PublishedAgent p, String user, String input) {
         AgentRunDO row = new AgentRunDO();
@@ -58,6 +60,7 @@ public class AgentRunStorageServiceImpl implements IAgentRunStorageService {
         row.setUsageKnown(true);
         row.setStartedAt(LocalDateTime.now());
         changed(runs.insert(row), ResponseMessage.Agent.RUN_CREATE_FAILED);
+        runs.countRun(id);
     }
 
     @Override
@@ -118,6 +121,7 @@ public class AgentRunStorageServiceImpl implements IAgentRunStorageService {
         row.setUsageKnown(known);
         changed(calls.insert(row), ResponseMessage.Agent.MODEL_CALL_RECORD_FAILED);
         changed(runs.addUsage(run, in, out, cached, known), ResponseMessage.Agent.RUN_NOT_FOUND);
+        runs.countUsage(run, in, out, cached);
         return row.getEstimatedCostCny();
     }
 
@@ -237,7 +241,11 @@ public class AgentRunStorageServiceImpl implements IAgentRunStorageService {
 
     @Override
     public boolean cancellationRequested(String id) {
-        return Boolean.TRUE.equals(runs.cancellationRequested(id));
+        try {
+            return Boolean.TRUE.equals(runs.cancellationRequested(id));
+        } catch (DataAccessException error) {
+            throw new IceeBootException(ResponseMessage.Agent.RUN_STATE_READ_FAILED, error);
+        }
     }
 
     @Override

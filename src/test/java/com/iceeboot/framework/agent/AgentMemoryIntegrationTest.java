@@ -47,7 +47,7 @@ class AgentMemoryIntegrationTest {
                 mock(ISysUserService.class), f.conversations());
         chat = new AgentExecutionServiceImpl(f.store, harness, models, f.properties, f.json, f.quota(),
                 control, f.conversations(), f.files());
-        worker = new MemoryExtractionWorker(jobs, changes, f.store, f.quota(), models, json);
+        worker = new MemoryExtractionWorker(jobs, changes, f.store, f.quota(), models, json, f.properties);
         agent = f.save("memory", f.model().id(), List.of(), List.of(), List.of(), List.of(), false, null);
         id = agent.draft().id();
     }
@@ -202,6 +202,22 @@ class AgentMemoryIntegrationTest {
         enable(USER);
         profiles.editUser("1", "1", "language", "Java", 0);
         assertThat(f.jdbc.queryForObject("SELECT origin FROM t_agent_memory_change", String.class)).isEqualTo("ADMIN");
+    }
+
+    @Test void dispatchesDifferentOwnersInParallelButPreservesOwnerOrder() {
+        enable(AGENT_USER);
+        f.publish(agent);
+        chat("first", "one");
+        chat("second", "two");
+        chat.invoke("memory", new InvokeRequest("other", "other"), new Caller("8", "token"));
+        var ids = f.jdbc.queryForList("SELECT id FROM t_agent_memory_update_job ORDER BY id", Long.class);
+        assertThat(ids).hasSize(3);
+        assertThat(worker.pending(1)).containsExactly(ids.getFirst());
+        assertThat(worker.pending(8)).containsExactly(ids.getFirst(), ids.getLast());
+        assertThat(jobs.claim(ids.getFirst(), 1, Long.MAX_VALUE, "node", "run")).isOne();
+        assertThat(worker.pending(8)).containsExactly(ids.getLast());
+        assertThat(jobs.finish(ids.getFirst(), 1, "FAILED", 0, "test")).isOne();
+        assertThat(worker.pending(8)).containsExactly(ids.get(1), ids.getLast());
     }
 
     @Test void staleLeaseCannotCommitAndScheduledInputDoesNotBecomeEvidence() {

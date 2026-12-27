@@ -231,6 +231,27 @@ public final class RunRecorder implements MiddlewareBase {
         if (value != null && id.equals(rootId)) media.prepare(snapshot, value);
     }
     public RunFiles files() { return files; }
+
+    private final AtomicReference<Runnable> workspaceSave = new AtomicReference<>();
+
+    public void onWorkspaceSave(Runnable save) { workspaceSave.set(save); }
+
+    private void saveWorkspace() {
+        var save = workspaceSave.getAndSet(null);
+        if (save == null) return;
+        beginStage("WORKSPACE_SAVE", "保存持久目录");
+        try {
+            save.run();
+            endStage("WORKSPACE_SAVE", "SUCCEEDED");
+        } catch (RuntimeException failure) {
+            endStage("WORKSPACE_SAVE", "FAILED");
+            throw failure;
+        }
+    }
+
+    public boolean canDeferSandbox() {
+        return files == null || files.attachments().isEmpty() || media.allDirect();
+    }
     public void observeProgress(java.util.function.Consumer<AgentProgress> listener) { progress = listener; }
 
     public void progress(AgentProgressType type, String title, String text, String callId, String tool, String status) {
@@ -683,6 +704,7 @@ public final class RunRecorder implements MiddlewareBase {
                                             output = text(result.getResult());
                                             validate(output);
                                             plan.validate(snapshot.agent().runLimits(), output);
+                                            saveWorkspace();
                                         }
                                     })
                             .doOnComplete(() -> {

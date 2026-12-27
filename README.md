@@ -47,6 +47,8 @@ MySQL 保存业务记录、发布快照和运行历史；Redis 参与登录态�
 
 ## 本地启动
 
+已有环境升级到 V053、V054 前，请阅读[智能体升级指南](docs/agent-upgrade-v054.md)，安排停写、账本回填和集成验证。
+
 准备 JDK 21、Maven、MySQL 8 和 Redis 6.2 或以上。以下示例用于首次搭建本地开发环境。
 
 **1. 准备数据库。** 创建专用空库。仓库根目录的 SQL 快照包含基础表和菜单等初始数据，也包含 `DROP TABLE`；仅在新建的空库导入。已有环境升级前先备份，按迁移历史检查差异。
@@ -72,7 +74,7 @@ export AI_CONFIG_ENCRYPTION_KEY_ID='local-v1'
 export AI_CONFIG_ENCRYPTION_KEY='<32 字节随机密钥的 Base64 编码>'
 ```
 
-可用 `openssl rand -base64 32` 生成一个密钥，每项安全用途使用独立值。保存模型凭据后，后续启动须能读取原加密密钥。Redis 没有启用密码时，将 `REDIS_PASSWORD` 设为空；使用 ACL 时同时配置 `REDIS_USERNAME`。按需配置模型和外部服务，运行沙箱任务还需可用的 E2B 模板和凭据。
+可用 `openssl rand -base64 32` 生成一个密钥，每项安全用途使用独立值。保存模型凭据后，后续启动须能读取原加密密钥。Redis 没有启用密码时，将 `REDIS_PASSWORD` 设为空；使用 ACL 时同时配置 `REDIS_USERNAME`。按需配置模型和外部服务，沙箱任务可使用 E2B、OpenSandbox 或显式启用的本地 Docker，详见[沙箱连接与工作区](docs/sandbox-providers.md)。
 
 **3. 启动并查看接口。**
 
@@ -80,7 +82,7 @@ export AI_CONFIG_ENCRYPTION_KEY='<32 字节随机密钥的 Base64 编码>'
 mvn spring-boot:run
 ```
 
-默认端口为 `9000`，应用上下文为 `/iceeboot/api`。可以在 [本机 Swagger UI](http://localhost:9000/iceeboot/api/swagger-ui/index.html) 浏览接口，在 [OpenAPI JSON](http://localhost:9000/iceeboot/api/v3/api-docs) 查看机器可读定义。管理台开发环境将 `VITE_APP_BASE_API` 指向 `http://localhost:9000/iceeboot`。
+默认端口为 `8848`，应用上下文为 `/iceeboot/api`。可以在 [本机 Swagger UI](http://localhost:8848/iceeboot/api/swagger-ui/index.html) 浏览接口，在 [OpenAPI JSON](http://localhost:8848/iceeboot/api/v3/api-docs) 查看机器可读定义。管理台开发环境将 `VITE_APP_BASE_API` 指向 `http://localhost:8848/iceeboot`。
 
 本次本地验证中，Swagger UI 页面与分组配置可以打开，但 OpenAPI 定义请求返回业务错误码 500，页面未能列出接口。遇到相同情况，可在服务日志中按响应里的 `traceId` 查找异常，也可直接查看上表的 Controller 目录核对路径、参数与权限。
 
@@ -89,7 +91,7 @@ mvn spring-boot:run
 管理台和业务客户端共用服务端的权限校验。从有调用权限的账号取得访问令牌，在智能体控制台配置模型并发布智能体后，将下面的 `assistant` 替换为实际的智能体 code。
 
 ```bash
-curl -X POST 'http://localhost:9000/iceeboot/api/v1/agent-console/agents/by-code/assistant/invoke' \
+curl -X POST 'http://localhost:8848/iceeboot/api/v1/agent-console/agents/by-code/assistant/invoke' \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   -H 'Content-Type: application/json' \
   -d '{"input":"请总结本周工作"}'

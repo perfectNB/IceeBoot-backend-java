@@ -160,7 +160,7 @@ class AgentConfigurationTest {
     }
 
     @Test
-    void scriptToolCannotPublishWithoutE2b() {
+    void scriptToolCannotPublishWithoutSandbox() {
         var script =
                 f.configs.saveCapability(
                         new Capability(
@@ -192,7 +192,7 @@ class AgentConfigurationTest {
                         List.of(),
                         false,
                         null);
-        assertThatThrownBy(() -> f.publish(a)).hasMessageContaining("E2B");
+        assertThatThrownBy(() -> f.publish(a)).hasMessageContaining("启用沙箱");
     }
 
     @Test
@@ -200,8 +200,8 @@ class AgentConfigurationTest {
         for (String path : List.of("../secret", "/tmp/a", "scripts/../../a", "scripts\\a"))
             assertThatThrownBy(
                             () ->
-                                    com.iceeboot.framework.service.agent.impl
-                                            .AgentConfigurationServiceImpl.resourcePath(path))
+                                    com.iceeboot.framework.service.agent.support
+                                            .AgentConfigValidator.validateResourcePath(path))
                     .isInstanceOf(com.iceeboot.common.exception.IceeBootException.class);
         assertThatThrownBy(
                         () ->

@@ -62,7 +62,7 @@ public class AgentFileServiceImpl implements IAgentFileService {
     @Override
     @Transactional
     public AgentFileVO uploadForCode(String code, Caller caller, String session, String name, byte[] bytes) {
-        var view = store.agentByCode(code);
+        var view = store.getAgentByCode(code);
         var release = store.release(view.activeReleaseId());
         if (!release.agent().enabled()) throw new IceeBootException(ResponseMessage.Agent.AGENT_RELEASE_DISABLED);
         long agent = release.agent().id();
@@ -83,7 +83,7 @@ public class AgentFileServiceImpl implements IAgentFileService {
     /** 只返回本次任务关联的输出，不能用其他轮次的文件编号下载。 */
     @Override
     public List<AgentFileVO> artifacts(String code, String user, String session, String run) {
-        long agent = store.agentByCode(code).draft().id();
+        long agent = store.getAgentByCode(code).draft().id();
         conversations.require(agent, user, session);
         return mapper.outputs(agent, user, session, run).stream().map(AgentFileServiceImpl::view).toList();
     }
@@ -91,7 +91,7 @@ public class AgentFileServiceImpl implements IAgentFileService {
     /** 文件数据在确认所属会话、任务和输出用途后才从分块表读取。 */
     @Override
     public AgentFileContent downloadArtifact(String code, String user, String session, String run, String file) {
-        long agent = store.agentByCode(code).draft().id();
+        long agent = store.getAgentByCode(code).draft().id();
         conversations.require(agent, user, session);
         var output = mapper.outputs(agent, user, session, run).stream().filter(row -> row.getId().equals(file))
                 .findFirst().orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.FILE_NOT_FOUND));

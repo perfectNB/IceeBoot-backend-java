@@ -2,18 +2,14 @@ package com.iceeboot.framework.service.agent.runtime;
 
 import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
-import com.iceeboot.config.agent.AgentProperties;
 import com.iceeboot.framework.service.agent.IAgentSandboxPoolService;
 import com.iceeboot.framework.service.agent.security.AgentSecrets;
 import com.iceeboot.framework.service.agent.support.AgentDiagnostics;
 import com.iceeboot.framework.service.agent.support.AgentJsonCodec;
 import com.iceeboot.framework.vo.agent.AgentSandboxInstanceVO;
 import io.agentscope.extensions.sandbox.e2b.E2bSandboxState;
-import okhttp3.OkHttpClient;
 import org.apache.commons.codec.digest.DigestUtils;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.util.List;
@@ -25,7 +21,6 @@ import java.util.concurrent.Executors;
 /** 多节点共享登记，所有权切换使用数据库条件更新，云端请求不占用数据库事务。
  * @author CodeIcee
  */
-@Service
 public class SessionSandboxPool implements IAgentSandboxPoolService {
     private static final int MAX_IDLE = 32;
     private final JdbcTemplate database;
@@ -34,13 +29,6 @@ public class SessionSandboxPool implements IAgentSandboxPoolService {
     private final SandboxPlatform platform;
     private final Clock clock;
     private final Map<String, Lease> renewable = new ConcurrentHashMap<>();
-
-    /** 以服务端配置构造管理客户端，令牌不落库。 */
-    @Autowired
-    public SessionSandboxPool(JdbcTemplate database, AgentSecrets secrets, AgentJsonCodec codec,
-                              AgentProperties properties) {
-        this(database, secrets, codec, new SandboxPlatform(properties.getE2b(), new OkHttpClient()), Clock.systemUTC());
-    }
 
     /** 支持在内存平台上验证租约和超时。 */
     SessionSandboxPool(JdbcTemplate database, AgentSecrets secrets, AgentJsonCodec codec,
@@ -55,7 +43,7 @@ public class SessionSandboxPool implements IAgentSandboxPoolService {
     /** 环境使用发布快照中的加密值，配置变更后不得继承旧工作区。
      * @author CodeIcee
      */
-    record Key(String user, String session, long agent, String release, String template, Map<String, String> environment) {}
+    public record Key(String user, String session, long agent, String release, String template, Map<String, String> environment) {}
 
     /** 只保存重连所需的最少信息，不保存 API Key、用户令牌或 envd 凭据。
      * @author CodeIcee
@@ -211,7 +199,6 @@ public class SessionSandboxPool implements IAgentSandboxPoolService {
                 if (lease.expires <= now) renewable.remove(lease.id, lease);
                 else if (lease.due(now)) tasks.execute(() -> renew(lease));
             }
-            database.update("DELETE FROM t_agent_sandbox_instance WHERE expires_at<=?", now);
             var expired = database.queryForList("""
                     SELECT id FROM t_agent_sandbox_instance
                     WHERE platform_hash=? AND status='IDLE' AND idle_until<=? ORDER BY idle_until LIMIT 32
@@ -238,7 +225,7 @@ public class SessionSandboxPool implements IAgentSandboxPoolService {
                 """, (row, index) -> new AgentSandboxInstanceVO(row.getString("id"), row.getLong("agent_id"),
                 row.getString("user_id"), row.getString("session_id"), row.getString("template_id"),
                 row.getLong("created_at"), row.getLong("expires_at"), row.getLong("idle_until"),
-                row.getInt("reuse_count"), row.getString("status"), row.getLong("last_start_millis")),
+                row.getInt("reuse_count"), row.getString("status"), row.getLong("last_start_millis"), platform.code()),
                 platform.fingerprint(), clock.millis());
     }
 

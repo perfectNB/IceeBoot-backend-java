@@ -24,7 +24,6 @@ import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.common.service.pay.client.YunGouCashierPayRequest;
 import com.iceeboot.common.service.pay.client.YunGouPayClient;
 import com.iceeboot.common.service.pay.factory.PayFactory;
-import com.iceeboot.common.service.pay.service.PayService;
 import com.iceeboot.common.utils.TokenUtils;
 import com.iceeboot.framework.entity.pay.PayConfigDO;
 import com.iceeboot.framework.entity.pay.PayRecordDO;
@@ -34,12 +33,11 @@ import com.iceeboot.framework.service.pay.IPayConfigService;
 import com.iceeboot.framework.service.pay.IPayRecordService;
 import com.iceeboot.framework.service.system.ISysUserService;
 import com.iceeboot.framework.vo.pay.PayRecordVO;
-import com.iceeboot.framework.vo.system.SysUserVO;
+import com.iceeboot.framework.entity.system.UserDO;
 import com.yungouos.pay.util.PaySignUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
@@ -52,7 +50,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
+import org.springframework.transaction.annotation.Propagation;
 
 /**
  * 支付记录服务实现类
@@ -85,6 +83,7 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
     private final YunGouPayClient yunGouPayClient;
 
     private final PayTermsMapper terms;
+    private final PaymentOrderWriter orderWriter;
     private final List<OfficialPayClient> officialClients;
 
     /** 支付方式：微信 */
@@ -107,7 +106,6 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
 
     @Override
     public PageResult<PayRecordVO> getPayRecordPage(PayRecordQuery query) {
-        log.info("分页查询支付记录，查询条件：{}", query);
         Long userId = TokenUtils.getCurrentUserId();
         if (userId==null){
             throw new IceeBootException("没有userId");
@@ -125,17 +123,13 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
                 .eq(StringUtils.hasText(query.getBusinessStatus()), PayRecordDO::getBusinessStatus, query.getBusinessStatus())
                 .ge(query.getStartTime() != null, PayRecordDO::getCreateTime, query.getStartTime())
                 .le(query.getEndTime() != null, PayRecordDO::getCreateTime, query.getEndTime())
-                .orderByDesc(PayRecordDO::getCreateTime);
+                .orderByDesc(PayRecordDO::getCreateTime, PayRecordDO::getId);
 
         // 分页查询
         IPage<PayRecordDO> page = new Page<>(query.getPageNum(), query.getPageSize());
         IPage<PayRecordDO> result = this.page(page, wrapper);
 
-        // 转换为VO
-        List<PayRecordVO> voList = result.getRecords().stream()
-                .map(this::convertToVO)
-                .collect(Collectors.toList());
-
+        List<PayRecordVO> voList = toViews(result.getRecords(), userId);
         return new PageResult<>(voList, result.getTotal(), (long) query.getPageNum(), (long) query.getPageSize());
     }
 
@@ -150,14 +144,14 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
             throw new IceeBootException("支付记录不存在");
         }
 
-        PayRecordVO detail = convertToVO(payRecord);
+        PayRecordVO detail = toViews(List.of(payRecord), viewer).getFirst();
         detail.setEntitlementCode(resolvePayCode(payRecord));
         detail.setLegacyGrantMissing(needsLegacyGrant(payRecord, detail.getEntitlementCode()));
         return detail;
     }
 
     @Override
-    public PayRecordDO getByOutTradeNo(String outTradeNo) {
+    public PayRecordDO getPayRecordByOutTradeNo(String outTradeNo) {
         return this.getOne(
                 new LambdaQueryWrapper<PayRecordDO>()
                         .eq(PayRecordDO::getOutTradeNo, outTradeNo)
@@ -165,7 +159,7 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public String createPaymentQR(Long configId) {
         return createPaymentQR(configId, PaymentChannel.YUNGOUOS);
     }
@@ -181,7 +175,7 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public String createPaymentQR(Long configId, PaymentChannel channel) {
         log.info("创建支付二维码，配置ID：{}", configId);
         
@@ -224,24 +218,15 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
                 .setPayAmount(config.getAmount())
                 .setPayStatus(PAY_STATUS_PAYING);
 
-        boolean saved = this.save(payRecord);
-        if (!saved) {
-            throw new IceeBootException("创建支付订单失败");
-        }
-
-        log.info("支付订单创建成功，订单号：{}", outTradeNo);
-
-        terms.save(payRecord.getId(), channel, config.getPayCode());
-        if (channel != PaymentChannel.YUNGOUOS) {
-            OfficialPayClient client = officialClients.stream().filter(c -> c.channel() == channel)
-                    .findFirst().orElseThrow(() -> new IceeBootException("支付渠道未启用"));
-            String qr = client.prepay(outTradeNo, config.getConfigName(), config.getAmount());
-            if (!StringUtils.hasText(qr)) throw new IceeBootException("支付渠道未返回二维码");
-            return qr;
-        }
-
-        // 调用YunGouOS生成支付二维码
+        OfficialPayClient client = channel == PaymentChannel.YUNGOUOS ? null : officialClients.stream()
+                .filter(c -> c.channel() == channel).findFirst()
+                .orElseThrow(() -> new IceeBootException("支付渠道未启用"));
+        // 订单与权益一起提交，确保渠道发出同步回调时已经能查到订单。
+        orderWriter.create(payRecord, channel, config.getPayCode());
         try {
+            if (client != null) {
+                return requireQr(client.prepay(outTradeNo, config.getConfigName(), config.getAmount()));
+            }
             // 金额单位转换：分转元，YunGouOS需要元单位（String类型）
             BigDecimal amountYuan = new BigDecimal(config.getAmount())
                     .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
@@ -258,21 +243,17 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
                     .key(key)
                     .build());
 
-            // 标记订单已创建（用于回调时验证）
-            redisTemplate.opsForValue().set(
-                    CacheConstants.Pay.PAY_ORDER_TEMP + outTradeNo,
-                    "1",
-                    30,
-                    TimeUnit.MINUTES
-            );
-
-            log.info("支付二维码生成成功，订单号：{}，二维码URL：{}", outTradeNo, qrCodeUrl);
-            return qrCodeUrl;
-
-        } catch (Exception e) {
-            log.error("生成支付二维码失败：{}", e.getMessage(), e);
-            throw new IceeBootException("生成支付二维码失败：" + e.getMessage());
+            return requireQr(qrCodeUrl);
+        } catch (Exception failure) {
+            // 网络超时无法判断渠道是否已受理。保留支付中状态，允许后续已验签通知确认。
+            log.warn("支付预下单未确认，订单号={}，渠道={}，异常类型={}", outTradeNo, channel, failure.getClass().getSimpleName());
+            throw new IceeBootException("生成支付二维码失败，请先核对订单状态");
         }
+    }
+
+    private String requireQr(String qr) {
+        if (!StringUtils.hasText(qr)) throw new IceeBootException("支付渠道未返回二维码");
+        return qr;
     }
 
     @Override
@@ -299,8 +280,6 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
             String callbackMchId = request.getParameter("mchId");
             String tradeNo = StringUtils.hasText(payNo) ? payNo : orderNo;
 
-            log.info("支付回调参数 - code：{}，商户订单号：{}，平台订单号：{}，支付订单号：{}，金额：{}，商户号：{}",
-                    code, outTradeNo, orderNo, payNo, money, callbackMchId);
             // YunGouOS 官方回调：code = 1 表示支付成功
             if (!"1".equals(code)) {
                 log.warn("支付回调 - 支付未成功，订单号：{}，code：{}", outTradeNo, code);
@@ -315,13 +294,12 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
                 return "fail";
             }
             if (!StringUtils.hasText(callbackMchId) || !mchId.equals(callbackMchId)) {
-                log.error("支付回调 - 商户号不匹配，订单号：{}，回调商户号：{}", outTradeNo, callbackMchId);
+                log.error("支付回调 - 商户号不匹配，订单号：{}", outTradeNo);
                 return "fail";
             }
-            String tempKey = CacheConstants.Pay.PAY_ORDER_TEMP + outTradeNo;
 
             // 查询支付记录
-            PayRecordDO payRecord = getByOutTradeNo(outTradeNo);
+            PayRecordDO payRecord = getPayRecordByOutTradeNo(outTradeNo);
             if (payRecord == null) {
                 log.error("支付回调 - 支付记录不存在，订单号：{}", outTradeNo);
                 return "fail";
@@ -340,7 +318,6 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
             if (PAY_STATUS_SUCCESS.equals(payRecord.getPayStatus())) {
                 if (StringUtils.hasText(payRecord.getTradeNo()) && !tradeNo.equals(payRecord.getTradeNo())) return "fail";
                 processPaymentBusiness(payRecord);
-                redisTemplate.delete(tempKey);
                 return CALLBACK_SUCCESS_RESPONSE;
             }
 
@@ -359,11 +336,10 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
                 payRecord.setTradeNo(tradeNo);
                 payRecord.setPayAmount(payAmountFen);
                 payRecord.setPayStatus(PAY_STATUS_SUCCESS);
-                log.info("支付回调 - 订单支付成功，订单号：{}，平台订单号：{}", outTradeNo, tradeNo);
+                log.info("支付回调 - 订单支付成功，订单号：{}", outTradeNo);
 
                 processPaymentBusiness(payRecord);
                 
-                redisTemplate.delete(tempKey);
                 return CALLBACK_SUCCESS_RESPONSE;
             }
 
@@ -372,7 +348,6 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
             if (latestRecord != null && PAY_STATUS_SUCCESS.equals(latestRecord.getPayStatus())
                     && tradeNo.equals(latestRecord.getTradeNo())) {
                 log.info("支付回调 - 并发幂等命中，订单已处理成功，订单号：{}", outTradeNo);
-                redisTemplate.delete(tempKey);
                 return CALLBACK_SUCCESS_RESPONSE;
             }
 
@@ -381,7 +356,7 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
             return "fail";
 
         } catch (Exception e) {
-            log.error("支付回调处理异常：{}", e.getMessage(), e);
+            log.error("支付回调处理异常：{}", e.getClass().getSimpleName());
             return "fail";
         }
     }
@@ -427,16 +402,9 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
             baseMapper.updateBusinessSuccess(payRecord.getId(), PaymentBusinessStatuses.SUCCESS);
             return true;
         } catch (Exception e) {
-            String errorMessage = e.getMessage();
-            if (!StringUtils.hasText(errorMessage)) {
-                errorMessage = e.getClass().getSimpleName();
-            }
-            if (errorMessage.length() > 240) {
-                errorMessage = errorMessage.substring(0, 240);
-            }
-            baseMapper.updateBusinessFailed(payRecord.getId(), PaymentBusinessStatuses.FAILED, errorMessage);
-            log.error("支付业务处理失败，已进入补偿队列，payRecordId={}, outTradeNo={}",
-                    payRecord.getId(), payRecord.getOutTradeNo(), e);
+            baseMapper.updateBusinessFailed(payRecord.getId(), PaymentBusinessStatuses.FAILED, e.getClass().getSimpleName());
+            log.error("支付业务处理失败，已进入补偿队列，payRecordId={}, outTradeNo={}, 异常类型={}",
+                    payRecord.getId(), payRecord.getOutTradeNo(), e.getClass().getSimpleName());
             return false;
         }
     }
@@ -506,105 +474,23 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
             throw new IceeBootException("支付订单缺少用户信息");
         }
         
-        // 5. 获取策略实例并执行
-        try {
-            PayService strategy = strategyFactory.getStrategy(payCode);
-            log.info("执行支付策略 - 找到策略: {}, 描述: {}", 
-                    strategy.getStrategyCode(), strategy.getDescription());
-            
-            // 执行业务逻辑
-            strategy.execute(userId, payRecord);
-            
-            log.info("执行支付策略 - 完成，策略: {}, 用户ID: {}", payCode, userId);
-            
-        } catch (Exception e) {
-            log.error("执行支付策略 - 执行失败，payCode: {}, 用户ID: {}, 错误: {}", 
-                    payCode, userId, e.getMessage(), e);
-            throw e;
-        }
+        strategyFactory.getStrategy(payCode).execute(userId, payRecord);
     }
 
-    /**
-     * 转换为VO对象
-     */
-    private PayRecordVO convertToVO(PayRecordDO payRecord) {
-        PayRecordVO vo = new PayRecordVO();
-        BeanUtils.copyProperties(payRecord, vo);
-        
-        // 设置支付方式名称
-        if (payRecord.getPayType() != null) {
-            vo.setPayTypeName(getPayTypeName(payRecord.getPayType()));
+    /** 查询已限定在当前账号，包括旧订单的 createBy 回退。无需加载用户角色、菜单或权限。 */
+    private List<PayRecordVO> toViews(List<PayRecordDO> rows, Long viewer) {
+        if (rows.isEmpty()) return List.of();
+        UserDO user = sysUserService.getOne(new LambdaQueryWrapper<UserDO>()
+                .select(UserDO::getUsername).eq(UserDO::getId, viewer));
+        var ids = rows.stream().map(PayRecordDO::getConfigId).filter(java.util.Objects::nonNull).distinct().toList();
+        var names = new HashMap<Long, String>();
+        if (!ids.isEmpty()) {
+            paymentConfigService.list(new LambdaQueryWrapper<PayConfigDO>()
+                    .select(PayConfigDO::getId, PayConfigDO::getConfigName).in(PayConfigDO::getId, ids))
+                    .forEach(config -> names.put(config.getId(), config.getConfigName()));
         }
-        
-        // 设置支付状态名称
-        if (payRecord.getPayStatus() != null) {
-            vo.setPayStatusName(getPayStatusName(payRecord.getPayStatus()));
-        }
-        
-        // 计算元单位的金额
-        if (payRecord.getPayAmount() != null) {
-            BigDecimal amountYuan = new BigDecimal(payRecord.getPayAmount())
-                    .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
-            vo.setPayAmountYuan(amountYuan.toString());
-        }
-        
-        // 获取支付配置名称
-        if (payRecord.getConfigId() != null) {
-            PayConfigDO config = paymentConfigService.getById(payRecord.getConfigId());
-            if (config != null) {
-                vo.setConfigName(config.getConfigName());
-            }
-        }
-        
-        // 获取用户名
-        if (payRecord.getUserId() != null || StrUtil.isNotBlank(payRecord.getCreateBy())) {
-            try {
-                Long userId = payRecord.getUserId() != null ? payRecord.getUserId() : Long.valueOf(payRecord.getCreateBy());
-                vo.setUserId(userId);
-                SysUserVO user = sysUserService.getUserById(userId);
-                if (user != null) {
-                    vo.setUsername(user.getUsername());
-                }
-            } catch (NumberFormatException e) {
-                log.warn("无法解析用户ID: {}", payRecord.getCreateBy());
-            }
-        }
-        
-        return vo;
-    }
-
-    /**
-     * 获取支付方式名称
-     */
-    private String getPayTypeName(Integer payType) {
-        switch (payType) {
-            case 1:
-                return "微信支付";
-            case 2:
-                return "支付宝支付";
-            case 3:
-                return "网银支付";
-            default:
-                return "未知";
-        }
-    }
-
-    /**
-     * 获取支付状态名称
-     */
-    private String getPayStatusName(Integer payStatus) {
-        switch (payStatus) {
-            case 1:
-                return "支付中";
-            case 2:
-                return "支付成功";
-            case 3:
-                return "支付失败";
-            case 4:
-                return "退款";
-            default:
-                return "未知";
-        }
+        return rows.stream().map(row -> PayRecordConverter.toView(row, viewer, user == null ? null : user.getUsername(),
+                names.get(row.getConfigId()))).toList();
     }
 
     /**
@@ -622,7 +508,7 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
             BigDecimal callbackAmountYuan = new BigDecimal(callbackMoney);
             return callbackAmountYuan.compareTo(expectedAmountYuan) == 0;
         } catch (Exception e) {
-            log.error("支付回调 - 金额格式错误，callbackMoney: {}", callbackMoney, e);
+            log.warn("支付回调金额格式错误");
             return false;
         }
     }
@@ -658,7 +544,7 @@ public class PayRecordServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord
                     .setScale(0, RoundingMode.HALF_UP)
                     .intValueExact();
         } catch (Exception e) {
-            log.error("支付回调 - 金额转分失败，amountYuan: {}", expectedAmountYuan, e);
+            log.warn("支付回调金额转换失败");
             return null;
         }
     }

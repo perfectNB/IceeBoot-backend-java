@@ -1,6 +1,8 @@
 package com.iceeboot.framework.service.agent;
 
 import com.iceeboot.framework.model.agent.*;
+import com.iceeboot.common.core.domain.PageResult;
+import com.iceeboot.framework.vo.agent.AgentOptionVO;
 
 import java.util.List;
 
@@ -8,11 +10,17 @@ import java.util.List;
 public interface IAgentDefinitionStorageService {
     List<AgentView> agents();
 
+    PageResult<AgentView> getAgentPage(int page, int size, String keyword, Boolean published);
+
+    List<AgentOptionVO> getAgentOptions();
+
     AgentView agent(long id);
 
-    AgentView agentByCode(String code);
+    AgentView getAgentByCode(String code);
 
-    long saveAgent(AgentSpec a);
+    long saveAgent(AgentSpec agent, long revision);
+
+    void advanceDraftRevision(long id);
 
     void deleteAgent(long id);
 

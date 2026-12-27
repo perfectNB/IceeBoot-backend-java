@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class AgentRuntimeMaintenance {
     private final HarnessRuntimeFactory runtime;
+    private final SandboxPoolDirectory sandboxes;
     private final AgentJobStorage jobs;
     private final AgentJobWorker worker;
     private final AgentRunControl control;
@@ -31,7 +32,7 @@ public class AgentRuntimeMaintenance {
     /** 等待表结构迁移完成，与支付补偿的调度开关隔离。 */
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
-        maintenance.scheduleWithFixedDelay(() -> run("SANDBOX_REAP", runtime::reapSandboxes), 5, 5, TimeUnit.SECONDS);
+        maintenance.scheduleWithFixedDelay(() -> run("SANDBOX_REAP", sandboxes::reap), 5, 5, TimeUnit.SECONDS);
         maintenance.scheduleWithFixedDelay(() -> run("MCP_REAP", runtime::reapMcpClients), 5, 5, TimeUnit.SECONDS);
         maintenance.scheduleWithFixedDelay(() -> run("JOB_DISPATCH", worker::wake), 0, 1, TimeUnit.SECONDS);
         maintenance.scheduleWithFixedDelay(() -> run("JOB_RECOVERY", this::recover), 0, 1, TimeUnit.MINUTES);

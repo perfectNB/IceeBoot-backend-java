@@ -91,7 +91,7 @@ class AgentRunLimitsTest {
         var next = limited(release.agent(), Map.of("maxTotalTokens", 100));
         fixture.configs.saveAgent(next);
         assertThat(fixture.store.release(release.releaseId()).agent().runLimits().maxTotalTokens()).isEqualTo(50);
-        assertThat(fixture.store.agentByCode("root").draft().runLimits().maxTotalTokens()).isEqualTo(100);
+        assertThat(fixture.store.getAgentByCode("root").draft().runLimits().maxTotalTokens()).isEqualTo(100);
     }
 
     /** 子任务消耗被合并，跨节点恢复不重置 Token，首个触发拦截的调用不进入账本。 */

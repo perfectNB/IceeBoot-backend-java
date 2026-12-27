@@ -2,6 +2,8 @@ package com.iceeboot.framework.service.agent;
 
 import com.iceeboot.framework.enums.agent.CapabilityKind;
 import com.iceeboot.framework.model.agent.*;
+import com.iceeboot.common.core.domain.PageResult;
+import com.iceeboot.framework.vo.agent.AgentOptionVO;
 import com.iceeboot.framework.enums.agent.UsagePeriod;
 import com.iceeboot.framework.vo.agent.UsageOverviewVO;
 
@@ -33,11 +35,17 @@ public interface IAgentPersistenceService {
 
     List<AgentView> agents();
 
+    PageResult<AgentView> getAgentPage(int page, int size, String keyword, Boolean published);
+
+    List<AgentOptionVO> getAgentOptions();
+
     AgentView agent(long id);
 
-    AgentView agentByCode(String code);
+    AgentView getAgentByCode(String code);
 
-    long saveAgent(AgentSpec agent);
+    long saveAgent(AgentSpec agent, long revision);
+
+    void advanceDraftRevision(long id);
 
     void deleteAgent(long id);
 
@@ -45,7 +53,7 @@ public interface IAgentPersistenceService {
 
     int nextVersion(long id);
 
-    void publish(PublishedAgent agent, String user);
+    ReleaseView publish(PublishedAgent agent, String user);
 
     PublishedAgent release(String id);
 

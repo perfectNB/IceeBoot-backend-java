@@ -118,7 +118,7 @@ class WechatLoginSecurityTest {
         when(info.getOpenId()).thenReturn("openid-fixture");
         when(wx.getWxOauthInfo(anyString(), anyString(), anyString())).thenReturn(info);
         var social = new SocialDO(); social.setUsername("fixture-user");
-        when(socials.findByOpenIdAndPlatform(anyString(), any())).thenReturn(social);
+        when(socials.getSocialByOpenIdAndPlatform(anyString(), any())).thenReturn(social);
         var user = new UserDO(); user.setId(7L); user.setStatus("active");
         when(users.getUserByUsername("fixture-user")).thenReturn(user);
         Logger logger = (Logger) LoggerFactory.getLogger(AuthServiceImpl.class);

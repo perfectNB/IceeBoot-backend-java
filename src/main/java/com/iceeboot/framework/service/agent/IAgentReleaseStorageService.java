@@ -8,7 +8,7 @@ import java.util.List;
 public interface IAgentReleaseStorageService {
     int nextVersion(long id);
 
-    void publish(PublishedAgent p, String user);
+    ReleaseView publish(PublishedAgent p, String user);
 
     PublishedAgent release(String id);
 

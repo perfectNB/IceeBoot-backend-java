@@ -309,6 +309,7 @@ public class ResponseMessage {
         public static final String SKILL_VERSION_MISSING = "技能或指定版本不存在";
         public static final String SKILL_VERSION_STALE = "技能已经更新，请刷新后重试";
         public static final String SKILL_SOURCE_MISSING = "没有可核对的 GitHub 来源，或原技能目录已移动";
+        public static final String DRAFT_STALE = "智能体草稿已更新，请刷新后重新编辑";
         public static final String RELEASE_STALE = "正式版本已变化，请刷新后重新确认";
         public static final String RELEASE_SKILL_NOT_BOUND = "正式版本未直接挂载该技能，请先完整发布智能体";
         public static final String RELEASE_SKILL_EXTRA_TOOL = "此技能需要正式版本未授权的工具，请核对后完整发布智能体";
@@ -325,8 +326,8 @@ public class ResponseMessage {
         public static final String TOOL_INPUT_SCHEMA_OBJECT_REQUIRED = "工具参数必须是 object JSON Schema";
         public static final String TOOL_SCRIPT_REQUIRED = "请填写脚本命令";
         public static final String TOOL_HTTP_METHOD_UNSUPPORTED = "不支持的 HTTP 方法";
-        public static final String TOOL_SCRIPT_REQUIRES_SANDBOX = "脚本工具需要启用 E2B 沙箱";
-        public static final String TOOL_SANDBOX_UNAVAILABLE = "该 Agent 未配置 E2B 执行能力";
+        public static final String TOOL_SCRIPT_REQUIRES_SANDBOX = "脚本工具需要启用沙箱并选择模板";
+        public static final String TOOL_SANDBOX_UNAVAILABLE = "该 Agent 未配置沙箱执行能力";
         public static final String TOOL_PROJECT_PERMISSION_DENIED = "调用者没有项目接口所需权限";
         public static final String TOOL_PROJECT_PATH_INVALID = "项目接口必须是以 / 开头的相对路径";
         public static final String TOOL_PROJECT_PERMISSION_REQUIRED = "项目接口必须指定权限码";
@@ -366,9 +367,13 @@ public class ResponseMessage {
         public static final String MCP_DIRECTORY_INVALID = "MCP 工具目录格式无效或超出大小限制";
         public static final String MCP_TOOL_NOT_FOUND = "MCP 配置包含不存在的工具：%s";
         public static final String SANDBOX_WORKSPACE_UPLOAD_FAILED = "沙箱工作区文件上传失败";
-        public static final String SANDBOX_TEMPLATE_REQUIRED = "请填写阿里云 E2B 模板 ID 或名称";
+        public static final String SANDBOX_TEMPLATE_REQUIRED = "请填写沙箱模板 ID 或镜像名称";
         public static final String SANDBOX_TEMPLATE_NOT_SELECTED = "请选择沙箱模板";
-        public static final String SANDBOX_CONNECTION_NOT_CONFIGURED = "请在 application 中配置阿里云 E2B 连接信息";
+        public static final String SANDBOX_ARCHIVE_INVALID = "持久目录只允许普通文件和目录，最多 256 项、归档不超过 8 MiB";
+        public static final String SANDBOX_STORAGE_FAILED = "持久目录同步失败，请检查存储配置、文件类型和容量";
+        public static final String SANDBOX_STORAGE_IDLE = "已配置持久目录的连接请将会话空闲保留时间设为 0";
+        public static final String E2B_NOT_CONFIGURED = "请检查 E2B 连接的密钥、服务地址和域名";
+        public static final String SANDBOX_CONNECTION_NOT_CONFIGURED = "请检查沙箱连接是否已配置并启用";
         public static final String SANDBOX_RELEASE_TEMPLATE_MISSING = "发布版本没有沙箱模板";
         public static final String AGENT_NOT_FOUND = "智能体不存在";
         public static final String AGENT_CREATE_FAILED = "创建智能体失败";
@@ -391,7 +396,7 @@ public class ResponseMessage {
         public static final String EXECUTION_CAPACITY_EXCEEDED = "当前执行任务较多，请稍后重试";
         public static final String EXECUTION_SESSION_ID_INVALID = "会话编码仅允许字母、数字、下划线和连字符";
         public static final String EXECUTION_SESSION_BUSY = "当前会话正在执行，请等待完成后再次调用";
-        public static final String EXECUTION_FAILED = "执行失败，请检查模型、工具和沙箱配置";
+        public static final String EXECUTION_FAILED = "本次执行未能完成，请稍后重试";
         public static final String EXECUTION_CANCELLED = "执行已取消";
         public static final String EXECUTION_MAX_ROUNDS_EXCEEDED = "智能体达到最大执行轮次";
         public static final String REPEAT_THRESHOLDS_INVALID = "重复停止次数应大于提醒次数";
@@ -418,6 +423,11 @@ public class ResponseMessage {
         public static final String SESSION_NOT_FOUND = "会话不存在或无权访问";
         public static final String CONTEXT_TOO_LARGE = "输入超出模型可用上下文，请缩短输入或调整模型输出上限";
         public static final String SANDBOX_RENEW_FAILED = "沙箱续期失败";
+        public static final String SANDBOX_PROVIDER_UNKNOWN = "沙箱连接不存在或引擎未注册";
+        public static final String SANDBOX_TARGET_INVALID = "沙箱地址、域名或镜像未获服务端授权";
+        public static final String SANDBOX_OPTIONS_INVALID = "当前引擎不支持空闲复用或自动续期";
+        public static final String SANDBOX_CONNECTION_CONFLICT = "连接编码已占用或配置已变更，请刷新后重试";
+        public static final String SANDBOX_CONNECTION_FAILED = "沙箱连接失败，请检查服务地址、凭据及运行环境";
         public static final String SANDBOX_NOT_IDLE = "沙箱已释放或仍在执行，无法手动回收";
         public static final String SANDBOX_RELEASE_FAILED = "沙箱释放失败，请稍后重试";
         public static final String JOB_SESSION_EXPIRED = "排队期间登录或调用授权已失效，请重新登录后发起任务";
@@ -432,6 +442,7 @@ public class ResponseMessage {
         public static final String INVALID_INVOCATION = "智能体调用参数无效";
         public static final String CALL_FORBIDDEN = "未授权调用该智能体";
         public static final String RUN_NOT_FOUND = "执行记录不存在";
+        public static final String RUN_STATE_READ_FAILED = "暂时无法读取任务状态，请稍后重试";
         public static final String RUN_CREATE_FAILED = "创建执行记录失败";
         public static final String MODEL_CALL_RECORD_FAILED = "写入模型调用记录失败";
         public static final String SCHEMA_CONTENT_MISMATCH = "内容不符合配置的 JSON Schema";

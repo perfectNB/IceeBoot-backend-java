@@ -42,7 +42,7 @@ public class AgentReleaseStorageServiceImpl implements IAgentReleaseStorageServi
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void publish(PublishedAgent p, String user) {
+    public ReleaseView publish(PublishedAgent p, String user) {
         AgentReleaseDO row = new AgentReleaseDO();
         row.setId(p.releaseId());
         row.setAgentId(p.agent().id());
@@ -60,6 +60,7 @@ public class AgentReleaseStorageServiceImpl implements IAgentReleaseStorageServi
                                 .set(AgentDefinitionDO::getUpdateBy, user)
                                 .set(AgentDefinitionDO::getUpdateTime, LocalDateTime.now())),
                 ResponseMessage.Agent.AGENT_NOT_FOUND);
+        return new ReleaseView(row.getId(), row.getVersion(), row.getCreateTime(), row.getCreateBy());
     }
 
     @Override
@@ -75,6 +76,8 @@ public class AgentReleaseStorageServiceImpl implements IAgentReleaseStorageServi
         return releases
                 .selectList(
                         new LambdaQueryWrapper<AgentReleaseDO>()
+                                .select(AgentReleaseDO::getId, AgentReleaseDO::getVersion,
+                                        AgentReleaseDO::getCreateTime, AgentReleaseDO::getCreateBy)
                                 .eq(AgentReleaseDO::getAgentId, agent)
                                 .orderByDesc(AgentReleaseDO::getVersion)
                                 .last("LIMIT 100"))

@@ -9,6 +9,12 @@ import java.util.List;
 /** 轮换专用 Mapper：覆盖历史记录，持有行锁，禁止写入无关业务字段。 */
 @Mapper
 public interface AgentSecretMapper {
+    @Select("SELECT code,name,engine,endpoint,domain,credential,enabled,revision FROM t_agent_sandbox_connection ORDER BY code FOR UPDATE")
+    List<SandboxConnectionDO> lockSandboxSecrets();
+
+    @Update("UPDATE t_agent_sandbox_connection SET credential=#{value},revision=revision+1 WHERE code=#{code}")
+    int updateSandboxSecret(@Param("code") String code, @Param("value") String value);
+
     /** 轮换签名密钥的存储密文，保持事件版本和原始签名密钥不变。 */
     @Select("SELECT agent_id,event_name,enabled,webhook_url,secret_cipher,revision,notice_types FROM t_agent_event_binding WHERE secret_cipher<>'' ORDER BY agent_id FOR UPDATE")
     List<AgentEventBindingDO> lockEventSecrets();

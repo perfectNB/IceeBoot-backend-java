@@ -15,6 +15,7 @@ import com.iceeboot.framework.mapper.system.*;
 import com.iceeboot.framework.service.system.IAuthCacheService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.stereotype.Service;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.util.StringUtils;
@@ -204,28 +205,25 @@ public class AuthCacheServiceImpl implements IAuthCacheService {
 
     @Override
     public void clearAllCache() {
-        // 清除全量数据缓存
-        redisTemplate.delete(CacheConstants.Auth.ALL_MENUS_KEY);
-        redisTemplate.delete(CacheConstants.Auth.ALL_PERMISSIONS_KEY);
-        redisTemplate.delete(CacheConstants.Auth.ALL_ROLES_KEY);
-        redisTemplate.delete(CacheConstants.Auth.ALL_USER_ROLES_KEY);
-        redisTemplate.delete(CacheConstants.Auth.ALL_ROLE_MENUS_KEY);
-        redisTemplate.delete(CacheConstants.Auth.ALL_ROLE_PERMISSIONS_KEY);
+        redisTemplate.delete(List.of(CacheConstants.Auth.ALL_MENUS_KEY, CacheConstants.Auth.ALL_PERMISSIONS_KEY,
+                CacheConstants.Auth.ALL_ROLES_KEY, CacheConstants.Auth.ALL_USER_ROLES_KEY,
+                CacheConstants.Auth.ALL_ROLE_MENUS_KEY, CacheConstants.Auth.ALL_ROLE_PERMISSIONS_KEY));
 
-        // 清除所有用户缓存
-        Set<String> userMenuKeys = redisTemplate.keys(CacheConstants.Auth.USER_MENUS_KEY + "*");
-        Set<String> userPermissionKeys = redisTemplate.keys(CacheConstants.Auth.USER_PERMISSIONS_KEY + "*");
-        Set<String> userRoleKeys = redisTemplate.keys(CacheConstants.Auth.USER_ROLES_KEY + "*");
-
-        if (userMenuKeys != null && !userMenuKeys.isEmpty()) {
-            redisTemplate.delete(userMenuKeys);
+        var prefixes = List.of(CacheConstants.Auth.USER_MENUS_KEY, CacheConstants.Auth.USER_PERMISSIONS_KEY,
+                CacheConstants.Auth.USER_ROLES_KEY);
+        var batch = new ArrayList<String>(256);
+        try (var keys = redisTemplate.scan(ScanOptions.scanOptions().match("auth:user:*").count(256).build())) {
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if (prefixes.stream().noneMatch(key::startsWith)) continue;
+                batch.add(key);
+                if (batch.size() == 256) {
+                    redisTemplate.delete(batch);
+                    batch.clear();
+                }
+            }
         }
-        if (userPermissionKeys != null && !userPermissionKeys.isEmpty()) {
-            redisTemplate.delete(userPermissionKeys);
-        }
-        if (userRoleKeys != null && !userRoleKeys.isEmpty()) {
-            redisTemplate.delete(userRoleKeys);
-        }
+        if (!batch.isEmpty()) redisTemplate.delete(batch);
     }
 
     @Override
@@ -234,78 +232,6 @@ public class AuthCacheServiceImpl implements IAuthCacheService {
         getUserMenus(userId);
         getUserPermissions(userId);
         getUserRoles(userId);
-    }
-
-    /**
-     * 从数据库加载用户菜单（优化版本，使用缓存数据）
-     */
-    private List<Map<String, Object>> loadUserMenusFromDB(Long userId) {
-        if (userId == null) {
-            return new ArrayList<>();
-        }
-
-        // 获取用户角色
-        List<Long> roleIds = getUserRoleIds(userId);
-        if (roleIds == null || roleIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        // 获取角色对应的菜单ID
-        List<Long> menuIds = getRoleMenuIds(roleIds);
-        if (menuIds == null || menuIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        // 从缓存的全量菜单中过滤出用户菜单
-        List<Map<String, Object>> allMenus = getAllMenus();
-        if (allMenus == null || allMenus.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        // 直接从已构建的菜单树中过滤用户有权限的菜单，保持树形结构
-        return filterMenusByPermission(allMenus, menuIds);
-    }
-
-    /**
-     * 从数据库加载用户权限（优化版本，使用缓存数据）
-     */
-    private List<Map<String, Object>> loadUserPermissionsFromDB(Long userId) {
-        if (userId == null) {
-            return new ArrayList<>();
-        }
-
-        // 获取用户角色
-        List<Long> roleIds = getUserRoleIds(userId);
-        if (roleIds == null || roleIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        // 获取角色对应的权限ID
-        List<Long> permissionIds = getRolePermissionIds(roleIds);
-        if (permissionIds == null || permissionIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        // 从缓存的全量权限中过滤出用户权限
-        List<Map<String, Object>> allPermissions = getAllPermissions();
-        if (allPermissions == null || allPermissions.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        return allPermissions.stream()
-                .filter(permissionMap -> {
-                    Object idObj = permissionMap.get("id");
-                    if (idObj == null) {
-                        return false;
-                    }
-                    try {
-                        Long permissionId = Long.valueOf(idObj.toString());
-                        return permissionIds.contains(permissionId);
-                    } catch (NumberFormatException e) {
-                        return false;
-                    }
-                })
-                .collect(Collectors.toList());
     }
 
     /**
@@ -405,48 +331,6 @@ public class AuthCacheServiceImpl implements IAuthCacheService {
     }
 
     /**
-     * 获取角色菜单ID列表（从缓存中过滤）
-     */
-    private List<Long> getRoleMenuIds(List<Long> roleIds) {
-        if (roleIds == null || roleIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        List<RoleMenuDO> allRoleMenus = getAllRoleMenus();
-        if (allRoleMenus == null || allRoleMenus.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        return allRoleMenus.stream()
-                .filter(roleMenu -> roleMenu != null && roleMenu.getRoleId() != null && roleIds.contains(roleMenu.getRoleId()))
-                .map(RoleMenuDO::getMenuId)
-                .filter(menuId -> menuId != null)
-                .distinct()
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * 获取角色权限ID列表（从缓存中过滤）
-     */
-    private List<Long> getRolePermissionIds(List<Long> roleIds) {
-        if (roleIds == null || roleIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        List<RolePermissionDO> allRolePermissions = getAllRolePermissions();
-        if (allRolePermissions == null || allRolePermissions.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        return allRolePermissions.stream()
-                .filter(rolePermission -> rolePermission != null && rolePermission.getRoleId() != null && roleIds.contains(rolePermission.getRoleId()))
-                .map(RolePermissionDO::getPermissionId)
-                .filter(permissionId -> permissionId != null)
-                .distinct()
-                .collect(Collectors.toList());
-    }
-
-    /**
      * 构建菜单树
      */
     private List<Map<String, Object>> buildMenuTree(List<MenuDO> menus) {
@@ -485,121 +369,6 @@ public class AuthCacheServiceImpl implements IAuthCacheService {
         }
 
         return rootMenus;
-    }
-
-    /**
-     * 从Map列表构建菜单树形结构
-     */
-    private List<Map<String, Object>> buildMenuTreeFromMaps(List<Map<String, Object>> menuMaps) {
-        // 构建树形结构
-        Map<Long, Map<String, Object>> menuMap = new HashMap<>();
-        List<Map<String, Object>> rootMenus = new ArrayList<>();
-
-        for (Map<String, Object> menu : menuMaps) {
-            Long id = (Long) menu.get("id");
-            menuMap.put(id, menu);
-
-            Long parentId = (Long) menu.get("parentId");
-            if (parentId == null || parentId == 0) {
-                rootMenus.add(menu);
-            }
-        }
-
-        for (Map<String, Object> menu : menuMaps) {
-            Long parentId = (Long) menu.get("parentId");
-            if (parentId != null && parentId != 0) {
-                Map<String, Object> parent = menuMap.get(parentId);
-                if (parent != null) {
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> children = (List<Map<String, Object>>) parent.get("children");
-                    if (children == null) {
-                        children = new ArrayList<>();
-                        parent.put("children", children);
-                    }
-                    children.add(menu);
-                }
-            }
-        }
-
-        // 对每个层级的菜单按sort排序
-        sortMenuChildren(rootMenus);
-
-        return rootMenus;
-    }
-
-    /**
-     * 递归对菜单子项按sort排序
-     */
-    private void sortMenuChildren(List<Map<String, Object>> menus) {
-        if (menus == null || menus.isEmpty()) {
-            return;
-        }
-
-        // 对当前层级排序
-        menus.sort((m1, m2) -> {
-            Integer sort1 = (Integer) m1.get("sort");
-            Integer sort2 = (Integer) m2.get("sort");
-            if (sort1 == null) sort1 = 0;
-            if (sort2 == null) sort2 = 0;
-            return sort1.compareTo(sort2);
-        });
-
-        // 递归对子菜单排序
-        for (Map<String, Object> menu : menus) {
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> children = (List<Map<String, Object>>) menu.get("children");
-            if (children != null && !children.isEmpty()) {
-                sortMenuChildren(children);
-            }
-        }
-    }
-
-    /**
-     * 从菜单树中过滤用户有权限的菜单，保持树形结构
-     */
-    private List<Map<String, Object>> filterMenusByPermission(List<Map<String, Object>> menus, List<Long> menuIds) {
-        if (menus == null || menus.isEmpty() || menuIds == null || menuIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        List<Map<String, Object>> filteredMenus = new ArrayList<>();
-
-        for (Map<String, Object> menu : menus) {
-            Object idObj = menu.get("id");
-            if (idObj != null) {
-                Long menuId = Long.valueOf(idObj.toString());
-
-                // 检查当前菜单是否有权限
-                if (menuIds.contains(menuId)) {
-                    Map<String, Object> filteredMenu = new HashMap<>(menu);
-
-                    // 递归处理子菜单
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> children = (List<Map<String, Object>>) menu.get("children");
-                    if (children != null && !children.isEmpty()) {
-                        List<Map<String, Object>> filteredChildren = filterMenusByPermission(children, menuIds);
-                        filteredMenu.put("children", filteredChildren);
-                    }
-
-                    filteredMenus.add(filteredMenu);
-                } else {
-                    // 即使当前菜单没有权限，也要检查子菜单是否有权限
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> children = (List<Map<String, Object>>) menu.get("children");
-                    if (children != null && !children.isEmpty()) {
-                        List<Map<String, Object>> filteredChildren = filterMenusByPermission(children, menuIds);
-                        if (!filteredChildren.isEmpty()) {
-                            // 如果子菜单有权限，则包含父菜单
-                            Map<String, Object> filteredMenu = new HashMap<>(menu);
-                            filteredMenu.put("children", filteredChildren);
-                            filteredMenus.add(filteredMenu);
-                        }
-                    }
-                }
-            }
-        }
-
-        return filteredMenus;
     }
 
     /**

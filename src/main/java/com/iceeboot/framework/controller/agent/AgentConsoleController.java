@@ -3,6 +3,7 @@ package com.iceeboot.framework.controller.agent;
 import com.iceeboot.common.annotation.RequirePermission;
 import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.core.domain.R;
+import com.iceeboot.common.core.domain.PageResult;
 import com.iceeboot.common.enums.ResultCodeEnum;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.common.utils.TokenUtils;
@@ -141,6 +142,27 @@ public class AgentConsoleController {
                         .toList());
     }
 
+    @Operation(summary = "分页查询智能体")
+    @GetMapping(value = "/agents", params = {"pageNum", "!view"})
+    @RequirePermission(dynamic = true)
+    public R<PageResult<AgentVO>> getAgentPage(@RequestParam int pageNum, @RequestParam(defaultValue = "20") int pageSize,
+            @RequestParam(defaultValue = "") String keyword, @RequestParam(required = false) Boolean published) {
+        admin();
+        if (pageNum < 1 || pageSize < 1 || pageSize > 100 || keyword.length() > 256)
+            throw new IceeBootException(ResponseMessage.Agent.REQUEST_INVALID);
+        var page = configs.getAgentPage(pageNum, pageSize, keyword.strip(), published);
+        return R.ok(PageResult.of(page.getRecords().stream().map(row -> converter.convert(row, AgentVO.class)).toList(),
+                page.getTotal(), page.getCurrent(), page.getSize()));
+    }
+
+    @Operation(summary = "查询智能体选项")
+    @GetMapping(value = "/agents", params = "view=options")
+    @RequirePermission(dynamic = true)
+    public R<List<AgentOptionVO>> getAgentOptions() {
+        admin();
+        return R.ok(configs.getAgentOptions());
+    }
+
     @Operation(summary = "查询智能体详情")
     @GetMapping("/agents/{id}")
     @RequirePermission(dynamic = true)
@@ -154,6 +176,7 @@ public class AgentConsoleController {
     @RequirePermission(dynamic = true)
     public R<AgentVO> saveAgent(@Valid @RequestBody AgentDefinitionDTO request) {
         admin();
+        if (request.getId() != null) throw new IceeBootException(ResponseMessage.Agent.REQUEST_INVALID);
         return R.ok(
                 converter.convert(
                         configs.saveAgent(converter.convert(request, AgentSpec.class)),
@@ -183,9 +206,10 @@ public class AgentConsoleController {
     @Operation(summary = "发布智能体")
     @PostMapping("/agents/{id}/publish")
     @RequirePermission(dynamic = true)
-    public R<AgentReleaseVO> publish(@PathVariable long id) {
+    public R<AgentReleaseVO> publish(@PathVariable long id,
+            @Valid @RequestBody(required = false) AgentPublishDTO expected) {
         Caller caller = admin();
-        return R.ok(converter.convert(configs.publish(id, caller.userId()), AgentReleaseVO.class));
+        return R.ok(converter.convert(configs.publish(id, caller.userId(), expected), AgentReleaseVO.class));
     }
 
     @Operation(summary = "调用智能体")
@@ -269,11 +293,14 @@ public class AgentConsoleController {
     @PutMapping("/agents")
     @RequirePermission(dynamic = true)
     public R<AgentVO> updateAgentSpec(@Valid @RequestBody AgentDefinitionUpdateDTO request) {
-        admin();
-        return R.ok(
-                converter.convert(
-                        configs.saveAgent(converter.convert(request, AgentSpec.class)),
-                        AgentVO.class));
+        Caller caller = admin();
+        if ((request.getPrivatePolicy() != null || request.getSharedPolicy() != null)
+                && !users.getUserPermissions(Long.valueOf(caller.userId())).contains("ai:memory:policy-write:api")) {
+            throw new IceeBootException(ResultCodeEnum.FORBIDDEN.getCode(), ResponseMessage.Agent.PERMISSION_DENIED);
+        }
+        var saved = configs.saveDraft(converter.convert(request, AgentSpec.class), request.getDraftRevision(),
+                request.getPrivatePolicy(), request.getSharedPolicy());
+        return R.ok(converter.convert(saved, AgentVO.class));
     }
 
     @Operation(summary = "更新能力")

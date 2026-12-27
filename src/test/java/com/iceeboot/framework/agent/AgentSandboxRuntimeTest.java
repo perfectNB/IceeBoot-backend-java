@@ -46,7 +46,14 @@ class AgentSandboxRuntimeTest {
         var state = new io.agentscope.extensions.sandbox.e2b.E2bSandboxState();
         state.setSessionId("session");state.setSandboxId("released-instance");state.setEnvdAccessToken("temporary-access");
         state.setSandboxOwned(true);state.setWorkspaceRoot("/home/user/workspace");state.setWorkspaceRootReady(true);state.setWorkspaceProjectionHash("hash");
-        var restored = (io.agentscope.extensions.sandbox.e2b.E2bSandboxState) client.deserializeState(client.serializeState(state));
+        var workspace = new WorkspaceSpec();
+        workspace.setRoot("/home/user/workspace");
+        workspace.setEnvironment(java.util.Map.of("TOKEN", "temporary-secret"));
+        state.setWorkspaceSpec(workspace);
+        String serialized = client.serializeState(state);
+        assertThat(serialized).doesNotContain("temporary-access", "temporary-secret");
+        assertThat(state.getWorkspaceSpec().getEnvironment()).containsEntry("TOKEN", "temporary-secret");
+        var restored = (io.agentscope.extensions.sandbox.e2b.E2bSandboxState) client.deserializeState(serialized);
         assertThat(restored.getSandboxId()).isNull();assertThat(restored.getEnvdAccessToken()).isNull();
         assertThat(restored.isWorkspaceRootReady()).isFalse();assertThat(restored.getWorkspaceProjectionHash()).isNull();
         assertThat(state.getSandboxId()).isEqualTo("released-instance");

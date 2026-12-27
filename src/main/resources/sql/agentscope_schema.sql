@@ -87,12 +87,24 @@ CREATE TABLE IF NOT EXISTS t_agent_mcp (
     del_flag TINYINT NOT NULL DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS t_agent_sandbox_connection (
+    code VARCHAR(64) PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    engine VARCHAR(32) NOT NULL,
+    endpoint VARCHAR(512) NOT NULL,
+    domain VARCHAR(255) NOT NULL,
+    credential TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    revision BIGINT NOT NULL DEFAULT 1
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS t_agent_sandbox_template (
     id BIGINT AUTO_INCREMENT NOT NULL PRIMARY KEY,
     code VARCHAR(64) NOT NULL,
     name VARCHAR(120) NOT NULL,
     description TEXT,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    provider VARCHAR(64) NOT NULL DEFAULT 'aliyun-e2b',
     template_id VARCHAR(200) NOT NULL,
     timeout_seconds INT,
     idle_seconds INT NOT NULL DEFAULT 0,
@@ -151,6 +163,7 @@ CREATE TABLE IF NOT EXISTS t_agent_definition (
     knowledge_ids_json LONGTEXT,
     child_agent_ids_json LONGTEXT,
     environment_json LONGTEXT,
+    draft_revision BIGINT NOT NULL DEFAULT 1,
     active_release_id VARCHAR(36) NOT NULL DEFAULT '',
     create_by VARCHAR(64),
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -172,6 +185,16 @@ CREATE TABLE IF NOT EXISTS t_agent_release (
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     del_flag TINYINT NOT NULL DEFAULT 0,
     UNIQUE KEY uk_agent_release_version(agent_id,version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS t_agent_run_daily (
+    agent_id BIGINT NOT NULL,
+    usage_day DATE NOT NULL,
+    run_count BIGINT NOT NULL DEFAULT 0,
+    input_tokens BIGINT NOT NULL DEFAULT 0,
+    output_tokens BIGINT NOT NULL DEFAULT 0,
+    cached_tokens BIGINT,
+    PRIMARY KEY (agent_id, usage_day)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS t_agent_run (

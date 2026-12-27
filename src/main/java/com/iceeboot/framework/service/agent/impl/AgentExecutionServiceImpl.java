@@ -158,7 +158,7 @@ public class AgentExecutionServiceImpl implements IAgentExecutionService {
         boolean turnStarted = false;
         AgentRunControl.Registration registration = null;
         try {
-            AgentView view = store.agentByCode(code);
+            AgentView view = store.getAgentByCode(code);
             String session = request.sessionId() == null || request.sessionId().isBlank()
                     ? UUID.randomUUID().toString() : request.sessionId();
             conversation = conversations.open(view.draft().id(),caller.userId(),session,

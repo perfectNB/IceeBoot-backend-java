@@ -18,19 +18,18 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
     private RuntimeE2bSandbox active;
 
     /** 可直接读取的附件无需预热，其他附件仍要先同步。独立子任务不进入空闲池。 */
-    void configure(SessionSandboxPool pool, SessionSandboxPool.Key key,
+    public void configure(SessionSandboxPool pool, SessionSandboxPool.Key key,
             com.iceeboot.framework.model.agent.SandboxConfig config, int reserveSeconds) {
         this.pool = pool;
         this.key = key;
         this.reserveSeconds = reserveSeconds;
         maxLifetimeSeconds = config.maxLifetimeSeconds();
         if (pool != null && recorder.id.equals(recorder.rootId)) idleSeconds = config.idleSeconds();
-        lazy = config.lazyStart() && (recorder.files() == null || recorder.files().attachments().isEmpty()
-                || recorder.media.allDirect());
+        lazy = config.lazyStart() && recorder.canDeferSandbox();
     }
 
     /** 在执行状态落库后决定保留或销毁，避免取消的工作区被复用。 */
-    void release() throws Exception {
+    public void release() throws Exception {
         if (active != null) active.release();
     }
 
@@ -65,6 +64,7 @@ public final class ReleasedE2bFilesystemSpec extends E2bFilesystemSpec {
             @Override
             public String serializeState(SandboxState state) {
                 var copy = (E2bSandboxState) super.deserializeState(super.serializeState(state));
+                if (copy.getWorkspaceSpec() != null) copy.getWorkspaceSpec().setEnvironment(java.util.Map.of());
                 if (copy.isSandboxOwned()) {
                     copy.setSandboxId(null);
                     copy.setEnvdAccessToken(null);

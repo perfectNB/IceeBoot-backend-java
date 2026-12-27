@@ -207,6 +207,7 @@ class AgentPersistenceTest {
         assertThat(all.models().get(0).getCalls()).isEqualTo(3);
         assertThat(all.days()).singleElement().satisfies(row -> assertThat(row.getCalls()).isEqualTo(2));
         var totals = f.configs.agent(agent.draft().id());
+        assertThat(totals.callCount()).isEqualTo(2);
         assertThat(totals.totalInputTokens()).isEqualTo(130);
         assertThat(totals.totalOutputTokens()).isEqualTo(25);
         assertThat(totals.totalCachedTokens()).isEqualTo(80);

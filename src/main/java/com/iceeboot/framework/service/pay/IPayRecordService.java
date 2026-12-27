@@ -47,7 +47,7 @@ public interface IPayRecordService extends IService<PayRecordDO> {
      * @param outTradeNo 商户订单号
      * @return 支付记录
      */
-    PayRecordDO getByOutTradeNo(String outTradeNo);
+    PayRecordDO getPayRecordByOutTradeNo(String outTradeNo);
 
     /**
      * 创建支付二维码

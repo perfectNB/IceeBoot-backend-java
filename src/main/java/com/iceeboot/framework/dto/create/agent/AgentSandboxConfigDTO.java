@@ -12,7 +12,11 @@ import lombok.Data;
 @Data
 @Schema(description = "AgentSandboxConfigDTO")
 public class AgentSandboxConfigDTO {
-    @Schema(description = "E2B 模板标识")
+    @Schema(description = "沙箱连接编码，历史模板默认使用 aliyun-e2b")
+    @Pattern(regexp = "[a-z][a-z0-9_-]{0,63}")
+    private String provider;
+
+    @Schema(description = "远程模板标识或镜像名称")
     private String templateId;
 
     @Schema(description = "沙箱超时秒数")

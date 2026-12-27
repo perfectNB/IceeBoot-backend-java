@@ -5,4 +5,4 @@ package com.iceeboot.framework.vo.agent;
  */
 public record AgentSandboxInstanceVO(String id, Long agentId, String userId, String sessionId,
         String templateId, long createdAt, long expiresAt, long idleUntil, int reuseCount, String status,
-        long lastStartMillis) {}
+        long lastStartMillis, String provider) {}

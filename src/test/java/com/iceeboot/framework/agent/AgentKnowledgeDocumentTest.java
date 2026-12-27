@@ -55,7 +55,9 @@ class AgentKnowledgeDocumentTest {
         fixture = new AgentFixture();
         var proxy = new ProxyFactory(new AgentKnowledgeDocumentServiceImpl(fixture.jdbc, fixture.secrets));
         var transactions = new DataSourceTransactionManager(fixture.jdbc.getDataSource());
-        proxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
+        var attributes = new AnnotationTransactionAttributeSource();
+        attributes.setEmbeddedValueResolver(new org.springframework.core.env.StandardEnvironment()::resolveRequiredPlaceholders);
+        proxy.addAdvice(new TransactionInterceptor(transactions, attributes));
         documents = (IAgentKnowledgeDocumentService) proxy.getProxy();
         library = createLocal("policies");
     }
@@ -256,7 +258,7 @@ class AgentKnowledgeDocumentTest {
     void checksLiveAuthorizationEvenForExistingSnapshots() {
         var release = publishReader();
         documents.create(library.id(), document("公示", "每月报销"));
-        var tool = new KnowledgeSearchTool(release.capabilities().getFirst(), documents);
+        var tool = new KnowledgeSearchTool(release.capabilities().getFirst(), documents, new com.iceeboot.config.agent.AgentProperties());
         var valid = call(Map.of("query", "报销"));
         assertThat(tool.callAsync(valid).block().getState()).isEqualTo(ToolResultState.SUCCESS);
         var forged = call(Map.of("query", "报销", "knowledgeId", 999));

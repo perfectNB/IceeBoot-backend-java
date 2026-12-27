@@ -16,6 +16,9 @@ import org.apache.ibatis.type.JdbcType;
 @TableName("t_agent_definition")
 @Schema(description = "智能体定义实体")
 public class AgentDefinitionDO extends IceeBootDO {
+    @TableField("draft_revision")
+    private Long draftRevision;
+
     @Schema(description = "资源编码")
     @TableField(value = "code", updateStrategy = FieldStrategy.ALWAYS)
     private String code;

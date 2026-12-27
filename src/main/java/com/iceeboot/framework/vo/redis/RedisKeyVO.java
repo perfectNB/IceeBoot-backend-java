@@ -30,6 +30,9 @@ public class RedisKeyVO {
     @Schema(description = "生存时间")
     private Long ttl;
 
-    @Schema(description = "大小")
+    @Schema(description = "是否仅返回部分内容")
+    private boolean truncated;
+
+    @Schema(description = "字符串字节数或集合预览估算字节数")
     private String size;
 }

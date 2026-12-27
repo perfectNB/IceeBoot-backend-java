@@ -111,9 +111,6 @@ public class CacheConstants {
         /** 支付二维码请求限制缓存键前缀 */
         public static final String QR_LIMIT = "pay:qr:limit:";
         
-        /** 支付订单临时标记缓存键前缀（防止重复回调） */
-        public static final String PAY_ORDER_TEMP = "pay:order:temp:";
-        
         /** 支付配置缓存键 */
         public static final String PAYMENT_CONFIG = "pay:config:";
         

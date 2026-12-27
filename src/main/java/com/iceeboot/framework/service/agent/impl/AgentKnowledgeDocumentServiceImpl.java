@@ -228,12 +228,14 @@ public class AgentKnowledgeDocumentServiceImpl implements IAgentKnowledgeDocumen
 
     /** 只查询发布时已绑定且当前仍存在、启用的同一库。停用和删除对旧会话立即生效。 */
     @Override
+    @Transactional(readOnly = true, timeoutString = "${iceeboot.agent.knowledge-timeout-seconds:10}")
     public List<AgentKnowledgeMatchVO> searchBound(Capability library, String query) {
         return searchBound(library, query, null);
     }
 
     /** 所有绑定均实时核对库状态，文档授权从调用者的版本中取出。 */
     @Override
+    @Transactional(readOnly = true, timeoutString = "${iceeboot.agent.knowledge-timeout-seconds:10}")
     public List<AgentKnowledgeMatchVO> searchBound(Capability library, String query, AgentKnowledgeSearch options) {
         if (library == null || library.kind() != CapabilityKind.KNOWLEDGE || !library.enabled()
                 || library.tool() == null || library.tool().kind() != ToolKind.LOCAL || library.id() == null) {

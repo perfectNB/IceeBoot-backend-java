@@ -8,7 +8,7 @@ iceeboot:
     daily-model-request-limit: ${AGENT_DAILY_MODEL_REQUEST_LIMIT:1000}
     max-model-requests-per-run: ${AGENT_MAX_MODEL_REQUESTS_PER_RUN:100}
     workspace: ${AGENT_WORKSPACE:./.agentscope/iceeboot}
-    project-api-base-url: ${AGENT_PROJECT_API_BASE_URL:http://127.0.0.1:9000/iceeboot/api}
+    project-api-base-url: ${AGENT_PROJECT_API_BASE_URL:http://127.0.0.1:${server.port}/iceeboot/api}
     execution-timeout-seconds: ${AGENT_EXECUTION_TIMEOUT_SECONDS:300}
     max-concurrent-runs: ${AGENT_MAX_CONCURRENT_RUNS:8}
     e2b:
@@ -165,11 +165,11 @@ YunGouOS:
   mchId: xxx
   key: xxx
   ## 支付回掉
-  notifyUrl: ${YUNGOU_NOTIFY_URL:http://127.0.0.1:9000/iceeboot/api/v1/pay/callback}
+  notifyUrl: ${YUNGOU_NOTIFY_URL:http://127.0.0.1:${server.port}/iceeboot/api/v1/pay/callback}
   ## 前端地址（微信授权后重定向到前端）
   frontendUrl: http://127.0.0.1:4396
   ## 微信OAuth回调地址（后端接口，由微信服务器调用）
-  wechatCallbackUrl: http://127.0.0.1:9000/iceeboot/api/v1/auth/wechat/callback
+  wechatCallbackUrl: http://127.0.0.1:${server.port}/iceeboot/api/v1/auth/wechat/callback
   ## State密钥（用于生成state参数，防CSRF攻击）
   stateSecret: iceeboot-wechat-login-state-secret-2025
   stateExpireSeconds: 300

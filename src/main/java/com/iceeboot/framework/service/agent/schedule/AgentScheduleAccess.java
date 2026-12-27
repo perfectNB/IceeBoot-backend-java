@@ -35,7 +35,7 @@ public class AgentScheduleAccess {
     }
 
     public void requireAgent(String code) {
-        var view = store.agentByCode(code);
+        var view = store.getAgentByCode(code);
         PublishedAgent release = store.release(view.activeReleaseId());
         if (!release.agent().enabled())
             throw new IceeBootException(ResponseMessage.Agent.AGENT_RELEASE_DISABLED);

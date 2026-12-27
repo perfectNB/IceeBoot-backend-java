@@ -2,6 +2,8 @@ package com.iceeboot.framework.service.agent.impl;
 
 import com.iceeboot.framework.enums.agent.*;
 import com.iceeboot.framework.model.agent.*;
+import com.iceeboot.common.core.domain.PageResult;
+import com.iceeboot.framework.vo.agent.AgentOptionVO;
 import com.iceeboot.framework.enums.agent.UsagePeriod;
 import com.iceeboot.framework.vo.agent.UsageOverviewVO;
 import com.iceeboot.framework.service.agent.*;
@@ -85,18 +87,33 @@ public class AgentPersistenceServiceImpl implements IAgentPersistenceService {
     }
 
     @Override
+    public List<AgentOptionVO> getAgentOptions() {
+        return definition.getAgentOptions();
+    }
+
+    @Override
+    public PageResult<AgentView> getAgentPage(int page, int size, String keyword, Boolean published) {
+        return definition.getAgentPage(page, size, keyword, published);
+    }
+
+    @Override
     public AgentView agent(long id) {
         return definition.agent(id);
     }
 
     @Override
-    public AgentView agentByCode(String code) {
-        return definition.agentByCode(code);
+    public AgentView getAgentByCode(String code) {
+        return definition.getAgentByCode(code);
     }
 
     @Override
-    public long saveAgent(AgentSpec a) {
-        return definition.saveAgent(a);
+    public long saveAgent(AgentSpec agent, long revision) {
+        return definition.saveAgent(agent, revision);
+    }
+
+    @Override
+    public void advanceDraftRevision(long id) {
+        definition.advanceDraftRevision(id);
     }
 
     @Override
@@ -115,8 +132,8 @@ public class AgentPersistenceServiceImpl implements IAgentPersistenceService {
     }
 
     @Override
-    public void publish(PublishedAgent p, String user) {
-        release.publish(p, user);
+    public ReleaseView publish(PublishedAgent p, String user) {
+        return release.publish(p, user);
     }
 
     @Override

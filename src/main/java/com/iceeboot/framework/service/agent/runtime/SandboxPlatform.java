@@ -16,13 +16,23 @@ final class SandboxPlatform {
     private final AgentProperties.E2b platform;
     private final OkHttpClient client;
     private final String fingerprint;
+    private final String code;
+
+    String code() { return code; }
 
     /** 以当前平台和账户划分登记范围，禁止跨平台共享。 */
     SandboxPlatform(AgentProperties.E2b platform, OkHttpClient client) {
+        this("aliyun-e2b", platform, client);
+    }
+
+    SandboxPlatform(String code, AgentProperties.E2b platform, OkHttpClient client) {
+        this.code = code;
         this.platform = platform;
         this.client = client.newBuilder().callTimeout(5, TimeUnit.SECONDS)
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build();
-        fingerprint = DigestUtils.sha256Hex(platform.getApiBaseUrl() + "\n" + platform.getDomain()
+        // 默认连接沿用历史指纹。即使两条连接共享凭据，也不能互相领取实例。
+        String prefix = "aliyun-e2b".equals(code) ? "" : code + "\n";
+        fingerprint = DigestUtils.sha256Hex(prefix + platform.getApiBaseUrl() + "\n" + platform.getDomain()
                 + "\n" + platform.getApiKey());
     }
 

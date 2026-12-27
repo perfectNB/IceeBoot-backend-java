@@ -14,7 +14,6 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
 import java.util.regex.*;
@@ -35,7 +34,14 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
                     "V036__model_fallback_and_rates.sql", "V037__agent_jobs.sql", "V039__agent_job_queue.sql", "V040__agent_sandbox_pool.sql",
                     "V042__agent_knowledge_documents.sql", "V043__agent_interactions.sql",
                     "V045__agent_run_limits.sql", "V046__agent_vision.sql", "V047__agent_mcp_signatures.sql",
-                    "V049__agent_knowledge_import.sql", "V050__agent_skill_versions.sql", "V051__agent_business_events.sql");
+                    "V049__agent_knowledge_import.sql", "V050__agent_skill_versions.sql", "V051__agent_business_events.sql",
+                    "V053__agent_draft_revision.sql", "V054__agent_run_daily.sql", "V061__sandbox_connections.sql");
+
+    private static final List<String> PERMISSIONS =
+            List.of("V004__operations_permissions.sql", "V005__framework_permissions.sql", "V007__session_permissions.sql", "V008__skill_import_permissions.sql", "V010__agent_stream_permissions.sql",
+                "V011__authorization_indexes.sql", "V013__agent_workbench_permissions.sql", "V015__agent_schedule_permissions.sql", "V017__agent_memory_permissions.sql", "V018__embed_agent_memory_menu.sql", "V019__general_user_profiles.sql", "V022__model_usage_permission.sql", "V024__payment_detail_permission.sql", "V026__approval_permissions.sql", "V028__approval_design_menu.sql", "V030__approval_intake_permission.sql", "V032__approval_launch_menu.sql", "V034__personal_approval_menus.sql", "V038__agent_job_permissions.sql", "V041__agent_sandbox_permissions.sql",
+                "V044__agent_interaction_permissions.sql", "V048__agent_mcp_discovery_permission.sql",
+                "V052__agent_phase6_permissions.sql", "V062__sandbox_connection_permissions.sql");
 
     @Override
     public void run(ApplicationArguments args) {
@@ -47,10 +53,7 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
     }
 
     public void migratePermissions() {
-        migrate(List.of("V004__operations_permissions.sql", "V005__framework_permissions.sql", "V007__session_permissions.sql", "V008__skill_import_permissions.sql", "V010__agent_stream_permissions.sql",
-                "V011__authorization_indexes.sql", "V013__agent_workbench_permissions.sql", "V015__agent_schedule_permissions.sql", "V017__agent_memory_permissions.sql", "V018__embed_agent_memory_menu.sql", "V019__general_user_profiles.sql", "V022__model_usage_permission.sql", "V024__payment_detail_permission.sql", "V026__approval_permissions.sql", "V028__approval_design_menu.sql", "V030__approval_intake_permission.sql", "V032__approval_launch_menu.sql", "V034__personal_approval_menus.sql", "V038__agent_job_permissions.sql", "V041__agent_sandbox_permissions.sql",
-                "V044__agent_interaction_permissions.sql", "V048__agent_mcp_discovery_permission.sql",
-                "V052__agent_phase6_permissions.sql"));
+        migrate(PERMISSIONS);
     }
 
     private synchronized void migrate(List<String> migrations) {
@@ -81,7 +84,11 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
                                 + " VARCHAR(64) NOT NULL,installed_at TIMESTAMP NOT NULL DEFAULT"
                                 + " CURRENT_TIMESTAMP)");
                 }
-                for (String migration : migrations) apply(connection, migration);
+                var pending = AgentMigrationPlan.pending(connection, SCHEMA, PERMISSIONS);
+                for (String name : migrations) {
+                    var script = pending.get(name);
+                    if (script != null) apply(connection, script);
+                }
             } finally {
                 if (acquired)
                     try (var s = connection.prepareStatement("SELECT RELEASE_LOCK(?)")) {
@@ -97,27 +104,10 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
         }
     }
 
-    private void apply(Connection c, String name) throws Exception {
-        int version = Integer.parseInt(name.substring(1, 4));
-        String sql =
-                new ClassPathResource("db/agent/" + name)
-                        .getContentAsString(StandardCharsets.UTF_8);
-        String checksum =
-                HexFormat.of()
-                        .formatHex(
-                                MessageDigest.getInstance("SHA-256")
-                                        .digest(sql.getBytes(StandardCharsets.UTF_8)));
-        try (var statement =
-                c.prepareStatement("SELECT checksum FROM t_agent_schema_history WHERE version=?")) {
-            statement.setInt(1, version);
-            try (var rs = statement.executeQuery()) {
-                if (rs.next()) {
-                    if (!checksum.equals(rs.getString(1)))
-                        throw new IceeBootException(ResponseMessage.Agent.SCHEMA_CHECKSUM_MISMATCH);
-                    return;
-                }
-            }
-        }
+    private void apply(Connection c, AgentMigrationPlan.Script script) throws Exception {
+        int version = script.version();
+        String name = script.name();
+        String sql = script.sql();
         if (version == 1) verifyLegacyData(c);
         // V011 依赖基础 RBAC 表，必须在 DatabaseInitService 完成后执行，DDL 不包在事务里。
         boolean transactional = !SCHEMA.contains(name) && version != 11;
@@ -137,7 +127,7 @@ public class AgentSchemaMigrationService implements ApplicationRunner {
                                     + " VALUES(?,?,?)")) {
                 statement.setInt(1, version);
                 statement.setString(2, name);
-                statement.setString(3, checksum);
+                statement.setString(3, script.checksum());
                 statement.executeUpdate();
             }
             if (transactional) c.commit();

@@ -15,9 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.activiti.bpmn.model.BpmnModel;
 import org.activiti.bpmn.model.FlowElement;
-import org.activiti.bpmn.model.FlowNode;
 import org.activiti.bpmn.model.GraphicInfo;
-import org.activiti.bpmn.model.SequenceFlow;
 import org.activiti.engine.HistoryService;
 import org.activiti.engine.RepositoryService;
 import org.activiti.engine.RuntimeService;
@@ -33,14 +31,11 @@ import org.activiti.engine.repository.ProcessDefinition;
 import org.activiti.engine.runtime.ProcessInstance;
 import org.activiti.engine.task.Task;
 import org.activiti.engine.task.Comment;
-import org.activiti.image.ProcessDiagramGenerator;
-import org.activiti.image.impl.DefaultProcessDiagramGenerator;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -406,49 +401,17 @@ public class WorkflowServiceImpl implements IWorkflowService {
         if (diagramResourceName != null) {
             try (InputStream inputStream = repositoryService.getResourceAsStream(definition.getDeploymentId(), diagramResourceName)) {
                 if (inputStream != null) {
-                    return buildContentResult(inputStream, SystemConstants.WorkflowValue.CONTENT_TYPE_PNG);
+                    return WorkflowDiagramRenderer.png(inputStream);
                 }
             } catch (Exception e) {
                 log.warn("读取流程定义图片失败，流程定义ID: {}", definitionId, e);
             }
         }
         try {
-            return generateDiagramResult(definitionId);
+            return WorkflowDiagramRenderer.render(repositoryService.getBpmnModel(definitionId), List.of(), List.of());
         } catch (Exception e) {
             throw new IceeBootException(ResponseMessage.WorkflowMessage.GET_DEFINITION_DIAGRAM_FAILED, e);
         }
-    }
-
-    private Map<String, Object> generateDiagramResult(String definitionId) throws Exception {
-        BpmnModel model = repositoryService.getBpmnModel(definitionId);
-        if (model == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_NOT_EXIST);
-        }
-        ProcessDiagramGenerator diagramGenerator = new DefaultProcessDiagramGenerator();
-        InputStream diagramStream = diagramGenerator.generateDiagram(
-                model,
-                List.of(),
-                List.of(),
-                "Arial",
-                "Arial",
-                "Arial",
-                false,
-                null
-        );
-        if (diagramStream == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_DIAGRAM_NOT_EXIST);
-        }
-        try (InputStream inputStream = diagramStream) {
-            return buildContentResult(inputStream, SystemConstants.WorkflowValue.CONTENT_TYPE_PNG);
-        }
-    }
-
-    private Map<String, Object> buildContentResult(InputStream inputStream, String contentType) throws Exception {
-        String base64 = Base64.getEncoder().encodeToString(inputStream.readAllBytes());
-        Map<String, Object> result = new HashMap<>();
-        result.put(SystemConstants.WorkflowResponseKey.CONTENT_TYPE, contentType);
-        result.put(SystemConstants.WorkflowResponseKey.DATA, base64);
-        return result;
     }
 
     @Override
@@ -666,26 +629,7 @@ public class WorkflowServiceImpl implements IWorkflowService {
         }
         List<String> highlightedActivities = new ArrayList<>(completedIds);
         highlightedActivities.addAll(activeIds);
-        List<String> highlightedFlows = getHighLightedFlows(model, historicActivities);
-        ProcessDiagramGenerator diagramGenerator = new DefaultProcessDiagramGenerator();
-        InputStream diagramStream = diagramGenerator.generateDiagram(
-                model,
-                highlightedActivities,
-                highlightedFlows,
-                "Arial",
-                "Arial",
-                "Arial",
-                false,
-                null
-        );
-        if (diagramStream == null) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.PROCESS_DEFINITION_DIAGRAM_NOT_EXIST);
-        }
-        try (InputStream inputStream = diagramStream) {
-            return buildContentResult(inputStream, SystemConstants.WorkflowValue.CONTENT_TYPE_PNG);
-        } catch (Exception e) {
-            throw new IceeBootException(ResponseMessage.WorkflowMessage.GET_DEFINITION_DIAGRAM_FAILED, e);
-        }
+        return WorkflowDiagramRenderer.render(model, highlightedActivities, historicActivities);
     }
 
     @Override
@@ -868,59 +812,5 @@ public class WorkflowServiceImpl implements IWorkflowService {
         } catch (Exception e) {
             return null;
         }
-    }
-
-    private List<String> getHighLightedFlows(BpmnModel model, List<HistoricActivityInstance> historicActivityInstances) {
-        List<String> highFlows = new ArrayList<>();
-        if (historicActivityInstances == null || historicActivityInstances.isEmpty()) {
-            return highFlows;
-        }
-        for (int i = 0; i < historicActivityInstances.size() - 1; i++) {
-            HistoricActivityInstance current = historicActivityInstances.get(i);
-            FlowNode currentNode = getFlowNode(model, current.getActivityId());
-            if (currentNode == null) {
-                continue;
-            }
-            List<SequenceFlow> outgoingFlows = currentNode.getOutgoingFlows();
-            if (outgoingFlows == null || outgoingFlows.isEmpty()) {
-                continue;
-            }
-            List<HistoricActivityInstance> sameStartTimeNodes = new ArrayList<>();
-            HistoricActivityInstance nextNode = historicActivityInstances.get(i + 1);
-            sameStartTimeNodes.add(nextNode);
-            for (int j = i + 1; j < historicActivityInstances.size() - 1; j++) {
-                HistoricActivityInstance node1 = historicActivityInstances.get(j);
-                HistoricActivityInstance node2 = historicActivityInstances.get(j + 1);
-                if (node1.getStartTime() != null && node2.getStartTime() != null
-                        && node1.getStartTime().equals(node2.getStartTime())) {
-                    sameStartTimeNodes.add(node2);
-                } else {
-                    break;
-                }
-            }
-            for (SequenceFlow sequenceFlow : outgoingFlows) {
-                String targetRef = sequenceFlow.getTargetRef();
-                for (HistoricActivityInstance candidate : sameStartTimeNodes) {
-                    if (candidate.getActivityId().equals(targetRef)) {
-                        highFlows.add(sequenceFlow.getId());
-                        break;
-                    }
-                }
-            }
-        }
-        return highFlows;
-    }
-
-    private FlowNode getFlowNode(BpmnModel model, String activityId) {
-        if (model == null || activityId == null) {
-            return null;
-        }
-        for (org.activiti.bpmn.model.Process process : model.getProcesses()) {
-            FlowElement element = process.getFlowElement(activityId, true);
-            if (element instanceof FlowNode flowNode) {
-                return flowNode;
-            }
-        }
-        return null;
     }
 }

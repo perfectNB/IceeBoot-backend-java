@@ -16,8 +16,20 @@ public interface AgentMemoryJobMapper {
 
     String READY = "((status IN ('PENDING','RETRY') AND next_retry_at<=#{now}) OR (status='RUNNING' AND lease_until<=#{now}))";
 
-    @Select("SELECT id FROM t_agent_memory_update_job WHERE " + READY + " ORDER BY id LIMIT 1")
-    Long next(long now);
+    /** 同一用户可跨智能体更新通用画像，按入队顺序处理，重试期间不允许后续任务超车。 */
+    @Select("""
+            SELECT j.id FROM t_agent_memory_update_job j WHERE
+            """ + READY + """
+            AND NOT EXISTS (SELECT 1 FROM t_agent_memory_update_job older
+                WHERE older.source_user_id=j.source_user_id AND older.id<j.id
+                  AND older.status IN ('PENDING','RUNNING','RETRY'))
+            ORDER BY j.id LIMIT #{limit}
+            """)
+    java.util.List<Long> selectReadyIds(@Param("now") long now, @Param("limit") int limit);
+
+    default Long next(long now) {
+        return selectReadyIds(now, 1).stream().findFirst().orElse(null);
+    }
 
     @Update("UPDATE t_agent_memory_update_job SET status='RUNNING',lease_epoch=lease_epoch+1,attempts=attempts+1,"
             + "lease_owner=#{worker},execution_run_id=#{run},lease_until=#{until} WHERE id=#{id} AND " + READY)

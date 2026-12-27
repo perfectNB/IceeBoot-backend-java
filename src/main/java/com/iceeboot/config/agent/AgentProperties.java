@@ -58,7 +58,7 @@ public class AgentProperties {
     }
 
     private String workspace = "./.agentscope/iceeboot";
-    private String projectApiBaseUrl = "http://127.0.0.1:9000/iceeboot/api";
+    private String projectApiBaseUrl = "http://127.0.0.1:8848/iceeboot/api";
 
     @jakarta.validation.constraints.Min(1)
     private int executionTimeoutSeconds = 300;
@@ -91,6 +91,28 @@ public class AgentProperties {
     private int scheduleConcurrency = 2;
 
     @jakarta.validation.Valid
+    private MemoryWorker memoryWorker = new MemoryWorker();
+
+    @Data
+    public static class MemoryWorker {
+        @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(16)
+        private int concurrency = 2;
+        @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(16)
+        private int batchSize = 2;
+        @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(300)
+        private int intervalSeconds = 3;
+        @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(600)
+        private int timeoutSeconds = 120;
+        @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(10)
+        private int maxAttempts = 3;
+    }
+
+    @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(8)
+    private int knowledgeConcurrency = 2;
+    @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(120)
+    private int knowledgeTimeoutSeconds = 10;
+
+    @jakarta.validation.Valid
     private Context context = new Context();
 
     @Data
@@ -111,6 +133,25 @@ public class AgentProperties {
     }
 
     private E2b e2b = new E2b();
+    private E2b compatibleE2b = new E2b();
+    /** 仅允许运维明确授权的目标接收沙箱凭据和用户文件。 */
+    private java.util.Set<String> sandboxEndpoints = new java.util.HashSet<>();
+    private java.util.Set<String> sandboxDomains = new java.util.HashSet<>();
+    private java.util.Set<String> sandboxImages = new java.util.HashSet<>();
+    private boolean dockerSandboxEnabled;
+
+    private SandboxStorage sandboxStorage = new SandboxStorage();
+
+    @Data
+    public static class SandboxStorage {
+        private String provider = "none";
+        private java.util.Set<String> connections = new java.util.HashSet<>();
+        private String endpoint;
+        private String bucket;
+        @lombok.ToString.Exclude private String accessKeyId;
+        @lombok.ToString.Exclude private String accessKeySecret;
+    }
+
 
     @Data
     public static class E2b {

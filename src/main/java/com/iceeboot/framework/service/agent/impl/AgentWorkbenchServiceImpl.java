@@ -9,7 +9,7 @@ import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.*;
 import com.iceeboot.framework.service.agent.runtime.*;
 import com.iceeboot.framework.vo.agent.*;
-import io.agentscope.extensions.sandbox.e2b.*;
+import com.iceeboot.framework.service.agent.sandbox.AgentSandboxRegistry;
 import io.agentscope.harness.agent.sandbox.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -19,11 +19,16 @@ import java.util.regex.Pattern;
 
 /** 预检只解析资源清单、查询运行环境，不执行导入的技能脚本或安装依赖。 */
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @org.springframework.beans.factory.annotation.Autowired)
 public class AgentWorkbenchServiceImpl implements IAgentWorkbenchService {
     private final IAgentConfigurationService configs;
     private final IAgentPersistenceService store;
-    private final AgentProperties properties;
+    private final AgentSandboxRegistry registry;
+
+    public AgentWorkbenchServiceImpl(IAgentConfigurationService configs, IAgentPersistenceService store,
+            AgentProperties properties, ObjectMapper json, AgentRunControl control) {
+        this(configs, store, AgentSandboxRegistry.standalone(properties), json, control);
+    }
     private final ObjectMapper json;
     private final AgentRunControl control;
     private static final Set<String> SENSITIVE = Set.of("apiKey","headers","environment");
@@ -102,23 +107,11 @@ public class AgentWorkbenchServiceImpl implements IAgentWorkbenchService {
                     dependencies.hasPython() || dependencies.hasNode() ? "技能包含脚本，当前未开启沙箱，无法检查或执行这些脚本。" : "当前配置无需脚本执行环境。",0));
             return result(started,checks);
         }
-        var e2b=properties.getE2b();
-        if(e2b.getApiKey().isBlank() || e2b.getApiBaseUrl().isBlank() || e2b.getDomain().isBlank()) {
-            checks.add(new AgentPreflightVO.Check("沙箱连接","ERROR",ResponseMessage.Agent.SANDBOX_CONNECTION_NOT_CONFIGURED,0));
-            return result(started,checks);
-        }
         control.acquire();
         Sandbox sandbox=null;
         long environment=System.nanoTime();
         try {
-            Capability template=p.capabilities().stream().filter(c -> c.kind()==CapabilityKind.SANDBOX).findFirst().orElseThrow();
-            var workspace=new WorkspaceSpec(); workspace.setRoot("/home/user/workspace");
-            var spec=new ReleasedE2bFilesystemSpec().apiKey(e2b.getApiKey()).apiBaseUrl(e2b.getApiBaseUrl())
-                    .domain(e2b.getDomain()).templateId(template.sandbox().templateId()).workspaceSpec(workspace)
-                    .workspaceRoot(workspace.getRoot()).codec(E2bCodec.JSON).sandboxTimeoutSeconds(120);
-            var context=spec.toSandboxContext();
-            @SuppressWarnings("unchecked") var client=(SandboxClient<E2bSandboxClientOptions>)context.getClient();
-            sandbox=client.create(context.getWorkspaceSpec(),context.getSnapshotSpec(),(E2bSandboxClientOptions)context.getClientOptions());
+            sandbox = registry.probe(p);
             sandbox.start();
             checks.add(new AgentPreflightVO.Check("沙箱启动与工作目录","PASS","模板可用，工作目录已就绪。",elapsed(environment)));
             if(dependencies.hasPython() || !dependencies.distributions().isEmpty()) {
@@ -145,6 +138,8 @@ public class AgentWorkbenchServiceImpl implements IAgentWorkbenchService {
                 long t=System.nanoTime(); var node=sandbox.exec(null,"node --version",10);
                 checks.add(new AgentPreflightVO.Check("Node.js 环境",node.ok()?"WARN":"ERROR",node.ok()?"Node.js 可用；npm 包及版本尚需按项目清单核对。":"Node.js 不可用。",elapsed(t)));
             }
+        } catch (IceeBootException failure) {
+            checks.add(new AgentPreflightVO.Check("沙箱连接","ERROR",failure.getMessage(),elapsed(environment)));
         } catch(Exception failure) {
             checks.add(new AgentPreflightVO.Check("运行环境检查","ERROR","检查未完成，请确认模板、网络及服务端沙箱连接配置。",elapsed(environment)));
         } finally {

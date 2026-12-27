@@ -425,7 +425,7 @@ public class AuthServiceImpl implements IAuthService {
      */
     private UserDO findOrCreateUser(String openId, String unionId, String nickname, String headimgurl) {
         // 查询社交账号是否已存在
-        SocialDO social = iSocialService.findByOpenIdAndPlatform(openId, TYPE);
+        SocialDO social = iSocialService.getSocialByOpenIdAndPlatform(openId, TYPE);
         UserDO user;
 
         if (social == null) {

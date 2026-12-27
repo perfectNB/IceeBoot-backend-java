@@ -16,22 +16,31 @@ import com.iceeboot.common.exception.IceeBootException;
 public class AgentScheduleConfig {
     @Bean("agentScheduleExecutor")
     public ThreadPoolTaskExecutor agentScheduleExecutor(AgentProperties properties) {
+        return executor("agent-schedule-", properties.getScheduleConcurrency());
+    }
+
+    @Bean("memoryExtractionExecutor")
+    public ThreadPoolTaskExecutor memoryExtractionExecutor(AgentProperties properties) {
+        return executor("agent-memory-", properties.getMemoryWorker().getConcurrency());
+    }
+
+    private ThreadPoolTaskExecutor executor(String prefix, int concurrency) {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(properties.getScheduleConcurrency());
-        executor.setMaxPoolSize(properties.getScheduleConcurrency());
+        executor.setCorePoolSize(concurrency);
+        executor.setMaxPoolSize(concurrency);
         executor.setQueueCapacity(0);
-        executor.setThreadNamePrefix("agent-schedule-");
+        executor.setThreadNamePrefix(prefix);
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
         return executor;
     }
 
     @Bean
-    public ScheduleStarter agentScheduleStarter(Scheduler scheduler) {
-        return new ScheduleStarter(scheduler);
+    public ScheduleStarter agentScheduleStarter(Scheduler scheduler, AgentProperties properties) {
+        return new ScheduleStarter(scheduler, properties.getMemoryWorker().getIntervalSeconds());
     }
 
-    public record ScheduleStarter(Scheduler scheduler) {
+    public record ScheduleStarter(Scheduler scheduler, int intervalSeconds) {
         @EventListener(ApplicationReadyEvent.class)
         public void start() {
             try {
@@ -41,7 +50,7 @@ public class AgentScheduleConfig {
                     scheduler.scheduleJob(JobBuilder.newJob(MemoryExtractionJob.class)
                                     .withIdentity(memoryKey).build(),
                             TriggerBuilder.newTrigger().withIdentity("agent-memory-scan", "agent-system")
-                                    .withSchedule(SimpleScheduleBuilder.simpleSchedule().withIntervalInSeconds(3)
+                                    .withSchedule(SimpleScheduleBuilder.simpleSchedule().withIntervalInSeconds(intervalSeconds)
                                             .repeatForever().withMisfireHandlingInstructionNextWithExistingCount())
                                     .startNow().build());
                 }

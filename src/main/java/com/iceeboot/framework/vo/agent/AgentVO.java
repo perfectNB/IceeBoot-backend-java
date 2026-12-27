@@ -29,4 +29,7 @@ public class AgentVO {
     private Long totalOutputTokens;
 
     private Long totalCachedTokens;
+
+    @Schema(description = "草稿修订号，更新和发布时回传")
+    private long draftRevision;
 }

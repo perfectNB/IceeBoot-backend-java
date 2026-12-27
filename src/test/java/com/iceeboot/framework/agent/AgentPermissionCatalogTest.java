@@ -95,19 +95,19 @@ class AgentPermissionCatalogTest {
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_agent_schema_history", Integer.class))
-                .isEqualTo(52);
+                .isEqualTo(56);
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_menu WHERE path LIKE"
                                         + " '/admin/agent-console%' AND del_flag=0",
                                 Integer.class))
-                .isEqualTo(10);
+                .isEqualTo(12);
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_permission WHERE path LIKE"
                                         + " '/v1/agent-console/%' AND del_flag=0",
                                 Integer.class))
-                .isEqualTo(115);
+                .isEqualTo(119);
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_role_permission WHERE role_id=1 AND"
@@ -120,13 +120,14 @@ class AgentPermissionCatalogTest {
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_role_menu WHERE role_id=1 AND del_flag=0",
                                 Integer.class))
-                .isEqualTo(10);
+                .isEqualTo(12);
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM t_role_permission WHERE role_id=2",
                                 Integer.class))
                 .isZero();
         var keys = new HashSet<String>();
+        var directoryMappings = new HashSet<String>();
         for (Class<?> controller : AgentControllerCatalog.controllers()) {
             String root = controller.getAnnotation(RequestMapping.class).value()[0];
             for (var method : controller.getDeclaredMethods()) {
@@ -153,7 +154,14 @@ class AgentPermissionCatalogTest {
                         .as(method.toString())
                         .isTrue();
                 for (String path : paths.length == 0 ? new String[] {""} : paths) {
-                    assertThat(keys.add(verb + " " + root + path)).isTrue();
+                    String key = verb + " " + root + path;
+                    if (key.equals("GET /v1/agent-console/agents")) {
+                        var params = method.getAnnotation(GetMapping.class).params();
+                        assertThat(directoryMappings.add(String.join(",", params))).isTrue();
+                        keys.add(key);
+                    } else {
+                        assertThat(keys.add(key)).as(key).isTrue();
+                    }
                     assertThat(
                                     jdbc.queryForObject(
                                             "SELECT COUNT(*) FROM t_permission WHERE path=? AND"
@@ -166,6 +174,7 @@ class AgentPermissionCatalogTest {
                 }
             }
         }
-        assertThat(keys).hasSize(121);
+        assertThat(directoryMappings).containsExactlyInAnyOrder("", "pageNum,!view", "view=options");
+        assertThat(keys).hasSize(125);
     }
 }

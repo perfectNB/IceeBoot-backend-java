@@ -25,7 +25,7 @@ class AgentScheduleQuartzTest {
             factory.afterPropertiesSet();
             try {
                 var scheduler = factory.getScheduler();
-                var starter = new AgentScheduleConfig.ScheduleStarter(scheduler);
+                var starter = new AgentScheduleConfig.ScheduleStarter(scheduler, 3);
                 starter.start(); starter.start();
                 JobKey key = JobKey.jobKey("agent-schedule-dispatch", "agent-system");
                 assertThat(scheduler.checkExists(key)).isTrue();

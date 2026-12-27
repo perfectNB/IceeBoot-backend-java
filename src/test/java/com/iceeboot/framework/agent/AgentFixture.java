@@ -66,6 +66,7 @@ class AgentFixture {
                         com.iceeboot.framework.mapper.agent.AgentToolMapper.class,
                         com.iceeboot.framework.mapper.agent.AgentMcpMapper.class,
                         com.iceeboot.framework.mapper.agent.AgentSandboxTemplateMapper.class,
+                        com.iceeboot.framework.mapper.agent.SandboxConnectionMapper.class,
                         com.iceeboot.framework.mapper.agent.AgentKnowledgeMapper.class,
                         com.iceeboot.framework.mapper.agent.AgentDefinitionMapper.class,
                         com.iceeboot.framework.mapper.agent.AgentReleaseMapper.class,
@@ -148,10 +149,23 @@ class AgentFixture {
                                 .AnnotationTransactionAttributeSource()));
         store = (IAgentPersistenceService) proxy.getProxy();
         secrets = new AgentSecrets(properties);
+        // 发布校验使用独立的离线测试配置，运行时仍能模拟本机缺少凭据。
+        var offline = new AgentProperties();
+        offline.getE2b().setApiKey("fixture");
+        offline.getE2b().setDomain("example.invalid");
+        offline.getE2b().setApiBaseUrl("https://example.invalid");
+        offline.getCompatibleE2b().setApiKey("second");
+        offline.getCompatibleE2b().setDomain("compatible.invalid");
+        offline.getCompatibleE2b().setApiBaseUrl("https://compatible.invalid");
+        var registry = new com.iceeboot.framework.service.agent.sandbox.AgentSandboxRegistry(
+                new com.iceeboot.framework.service.agent.sandbox.SandboxConnections(offline, connections(), secrets),
+                new com.iceeboot.framework.service.agent.sandbox.SandboxEngines(List.of(
+                        new com.iceeboot.framework.service.agent.sandbox.E2bSandboxProvider(offline, null))), secrets,
+                new com.iceeboot.framework.service.agent.sandbox.storage.WorkspaceSync(offline, Optional.empty()));
         var configTarget =
                 new com.iceeboot.framework.service.agent.impl.AgentConfigurationServiceImpl(
                         store, secrets, memorySettings(),
-                        new com.iceeboot.framework.service.agent.impl.AgentKnowledgeDocumentServiceImpl(jdbc, secrets));
+                        new com.iceeboot.framework.service.agent.impl.AgentKnowledgeDocumentServiceImpl(jdbc, secrets), registry);
         var configProxy = new org.springframework.aop.framework.ProxyFactory(configTarget);
         configProxy.addAdvice(
                 new org.springframework.transaction.interceptor.TransactionInterceptor(
@@ -275,6 +289,10 @@ class AgentFixture {
                         store,
                         new com.iceeboot.framework.service.agent.convert.AgentApiConverter(json)),
                 session.getMapper(com.iceeboot.framework.mapper.agent.AgentMcpMapper.class));
+    }
+
+    com.iceeboot.framework.mapper.agent.SandboxConnectionMapper connections() {
+        return session.getMapper(com.iceeboot.framework.mapper.agent.SandboxConnectionMapper.class);
     }
 
     com.iceeboot.framework.service.agent.IAgentSandboxTemplateService sandboxesService() {

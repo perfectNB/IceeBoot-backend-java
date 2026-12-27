@@ -37,7 +37,20 @@ public class MemorySettingsService {
 
     @Transactional
     public void save(MemoryScope scope, long agent, MemoryRequest.PolicyDTO request) {
+        // 独立修改策略也会改变下一次发布的内容，与保存草稿按同一顺序加锁。
+        if (scope != MemoryScope.USER) store.advanceDraftRevision(agent);
         long modelId = scope == MemoryScope.USER ? 0 : store.agent(agent).draft().modelConfigId();
+        savePolicy(scope, agent, modelId, request);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void saveDraftPolicies(long agent, long modelId, MemoryRequest.PolicyDTO privatePolicy,
+            MemoryRequest.PolicyDTO sharedPolicy) {
+        if (privatePolicy != null) savePolicy(MemoryScope.AGENT_USER, agent, modelId, privatePolicy);
+        if (sharedPolicy != null) savePolicy(MemoryScope.AGENT, agent, modelId, sharedPolicy);
+    }
+
+    private void savePolicy(MemoryScope scope, long agent, long modelId, MemoryRequest.PolicyDTO request) {
         Rule before = rule(scope, agent);
         checkRevision(before.revision() == request.revision());
         // 允许增加字段；已有字段更名或改类型需要单独迁移，以免丢失用户保存的数据。

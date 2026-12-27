@@ -62,6 +62,10 @@ public class AgentSecretRotationServiceImpl implements IAgentSecretRotationServi
             mapper.updateEventSecret(row.agentId(), secrets.reencrypt(row.secretCipher()));
             updated++;
         }
+        for (var row : mapper.lockSandboxSecrets()) {
+            mapper.updateSandboxSecret(row.code(), secrets.reencrypt(row.credential()));
+            updated++;
+        }
         updated += rotateMemory();
         var result = new AgentSecretRotationVO();
         result.setActiveKeyId(properties.getEncryptionKeyId());

@@ -17,10 +17,8 @@ import io.agentscope.core.message.*;
 import io.agentscope.core.model.*;
 import io.agentscope.core.permission.*;
 import io.agentscope.core.tool.*;
-import io.agentscope.extensions.sandbox.e2b.*;
+import com.iceeboot.framework.service.agent.sandbox.AgentSandboxRegistry;
 import io.agentscope.harness.agent.HarnessAgent;
-import io.agentscope.harness.agent.IsolationScope;
-import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 
 import org.springframework.stereotype.Component;
 
@@ -35,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** 参考 Swarm 的配置装配边界，业务数据不进入框架包，也不覆盖 SDK 内核类。 */
 @Component
 public class HarnessRuntimeFactory {
-    private SessionSandboxPool sandboxes;
+    private final AgentSandboxRegistry registry;
     private AgentRecallTools recallTools;
     private IAgentKnowledgeDocumentService knowledgeDocuments;
     private IAgentInteractionService interactions;
@@ -47,17 +45,6 @@ public class HarnessRuntimeFactory {
         this.recallTools = recallTools;
         this.knowledgeDocuments = knowledgeDocuments;
         this.interactions = interactions;
-    }
-
-    /** 由容器注入共享登记服务，独立构造的运行时只按轮释放。 */
-    @org.springframework.beans.factory.annotation.Autowired
-    void configureSandboxes(SessionSandboxPool sandboxes) {
-        this.sandboxes = sandboxes;
-    }
-
-    /** 续期本机活动实例并回收共享池中的过期实例。 */
-    public void reapSandboxes() {
-        if (sandboxes != null) sandboxes.reap();
     }
 
     private final RuntimeCache<List<Capability>, SnapshotSkillRepository> repositories =
@@ -78,6 +65,14 @@ public class HarnessRuntimeFactory {
             AgentSecrets secrets,
             IAgentPersistenceService store,
             ISysUserService users, com.iceeboot.framework.service.agent.IAgentConversationService conversations) {
+        this(models, properties, secrets, store, users, conversations, AgentSandboxRegistry.standalone(properties));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public HarnessRuntimeFactory(AgentModelFactory models, AgentProperties properties, AgentSecrets secrets,
+            IAgentPersistenceService store, ISysUserService users,
+            com.iceeboot.framework.service.agent.IAgentConversationService conversations, AgentSandboxRegistry registry) {
+        this.registry = registry;
         this.models = models;
         this.properties = properties;
         this.secrets = secrets;
@@ -126,7 +121,7 @@ public class HarnessRuntimeFactory {
         for (var c : p.capabilities()) {
             if (c.kind() == CapabilityKind.KNOWLEDGE && c.tool().kind() == ToolKind.LOCAL) {
                 if (p.agent().knowledgeSearch() == null) {
-                    toolkit.registerAgentTool(new KnowledgeSearchTool(c, knowledgeDocuments));
+                    toolkit.registerAgentTool(new KnowledgeSearchTool(c, knowledgeDocuments, properties));
                 } else {
                     libraries.add(c);
                 }
@@ -145,7 +140,7 @@ public class HarnessRuntimeFactory {
                                 recorder::toolFailure));
         }
         if (!libraries.isEmpty()) {
-            toolkit.registerAgentTool(new KnowledgeSearchTool(libraries, p.agent().knowledgeSearch(), knowledgeDocuments));
+            toolkit.registerAgentTool(new KnowledgeSearchTool(libraries, p.agent().knowledgeSearch(), knowledgeDocuments, properties));
         }
         mcpClients.register(p, caller, session, toolkit, recorder, resources);
         for (var child : p.children()) {
@@ -210,25 +205,12 @@ public class HarnessRuntimeFactory {
         }
         var permissions = PermissionContextState.builder().mode(PermissionMode.DONT_ASK);
         Set<String> allowed = new LinkedHashSet<>(toolkit.getToolNames());
-        allowed.addAll(
-                List.of(
-                        "load_skill_through_path",
-                        "reset_tools",
-                        "reset_equipped_tools",
-                        "generate_response"));
-        if (p.agent().sandboxEnabled() && recorder.files()!=null) allowed.add("deliver_artifact");
-        if (p.agent().sandboxEnabled())
-            allowed.addAll(
-                    List.of(
-                            "execute",
-                            "read_file",
-                            "write_file",
-                            "edit_file",
-                            "list_files",
-                            "glob_files",
-                            "grep_files"));
-        if (p.agent().planMode())
-            allowed.addAll(List.of("plan_enter", "plan_write", "plan_exit", "todo_write"));
+        allowed.addAll(BuiltinToolNames.CORE);
+        if (p.agent().sandboxEnabled()) {
+            allowed.addAll(BuiltinToolNames.SANDBOX);
+            if (recorder.files() != null) allowed.add("deliver_artifact");
+        }
+        if (p.agent().planMode()) allowed.addAll(BuiltinToolNames.PLAN);
         for (String name : allowed)
             permissions.addAllowRule(
                     name,
@@ -315,55 +297,7 @@ public class HarnessRuntimeFactory {
         if (!skills.isEmpty()) builder.skillRepository(repositories.get(skills, SnapshotSkillRepository::new));
         if (p.agent().planMode()) builder.enablePlanMode().enableTaskList();
         if (p.agent().sandboxEnabled()) {
-            var e2b = properties.getE2b();
-            if (e2b.getApiKey().isBlank()
-                    || e2b.getApiBaseUrl().isBlank()
-                    || e2b.getDomain().isBlank())
-                throw new IceeBootException(
-                        ResultCodeEnum.ERROR.getCode(),
-                        ResponseMessage.Agent.SANDBOX_CONNECTION_NOT_CONFIGURED);
-            Capability template =
-                    p.capabilities().stream()
-                            .filter(
-                                    c ->
-                                            c.kind() == CapabilityKind.SANDBOX
-                                                    && Objects.equals(
-                                                            c.id(), p.agent().sandboxTemplateId()))
-                            .findFirst()
-                            .orElseThrow(
-                                    () ->
-                                            new IceeBootException(
-                                                    ResultCodeEnum.ERROR.getCode(),
-                                                    ResponseMessage.Agent
-                                                            .SANDBOX_RELEASE_TEMPLATE_MISSING));
-            WorkspaceSpec workspace = new WorkspaceSpec();
-            workspace.setRoot("/home/user/workspace");
-            Map<String, String> env = new LinkedHashMap<>();
-            if (p.agent().environment() != null)
-                p.agent().environment().forEach((k, v) -> env.put(k, secrets.decrypt(v)));
-            workspace.setEnvironment(env);
-            Map<String, String> encryptedEnvironment = new TreeMap<>();
-            if (p.agent().environment() != null) encryptedEnvironment.putAll(p.agent().environment());
-            var key = new SessionSandboxPool.Key(caller.userId(), session, p.agent().id(),
-                    p.releaseId(), template.sandbox().templateId(), encryptedEnvironment);
-            var filesystem = new ReleasedE2bFilesystemSpec().observe(recorder, sandbox -> {
-                if (recorder.files() != null) recorder.files().stage(sandbox, recorder);
-            });
-            filesystem.configure(sandboxes, key, template.sandbox(), properties.getExecutionTimeoutSeconds());
-            resources.add(filesystem::release);
-            E2bFilesystemSpec spec = filesystem.apiKey(e2b.getApiKey())
-                            .apiBaseUrl(e2b.getApiBaseUrl())
-                            .domain(e2b.getDomain())
-                            .templateId(template.sandbox().templateId())
-                            .workspaceRoot(workspace.getRoot())
-                            .workspaceSpec(workspace)
-                            .codec(E2bCodec.JSON)
-                            .sandboxTimeoutSeconds(
-                                    template.sandbox().timeoutSeconds() == null
-                                            ? 600
-                                            : template.sandbox().timeoutSeconds());
-            spec.isolationScope(IsolationScope.SESSION);
-            builder.filesystem(spec);
+            builder.filesystem(registry.filesystem(p, caller.userId(), session, recorder, resources));
         } else builder.disableFilesystemTools().disableShellTool();
         var agent = builder.build();
         recovery.bind(agent);

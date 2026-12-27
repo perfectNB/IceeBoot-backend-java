@@ -31,10 +31,10 @@
 
 - `AI_CONFIG_ENCRYPTION_KEY`：Base64 编码的随机 32 字节主密钥。可使用 `openssl rand -base64 32` 生成，交给部署环境或密钥管理系统保存；不可提交 Git。更换该密钥需要迁移现有密文，不能直接覆盖。
 - `ALIYUN_E2B_API_KEY`、`ALIYUN_E2B_API_BASE_URL`、`ALIYUN_E2B_DOMAIN`：阿里云 E2B 平台连接信息，在 application 的 `iceeboot.agent.e2b` 中绑定。
-- `AGENT_PROJECT_API_BASE_URL`：本项目内部 API 根地址，默认 `http://127.0.0.1:9000/iceeboot/api`。配置“项目接口工具”时只填写 `/v1/...` 相对路径。
+- `AGENT_PROJECT_API_BASE_URL`：本项目内部 API 根地址，默认 `http://127.0.0.1:8848/iceeboot/api`。配置“项目接口工具”时只填写 `/v1/...` 相对路径。
 - 可选 `AGENT_WORKSPACE`、`AGENT_EXECUTION_TIMEOUT_SECONDS`、`AGENT_MAX_CONCURRENT_RUNS`。
 
-前端 `VITE_APP_BASE_API` 配置项目根地址，例如 `http://127.0.0.1:9000/iceeboot`，现有请求方法会附加 `/api/v1/...`。
+前端 `VITE_APP_BASE_API` 配置项目根地址，例如 `http://127.0.0.1:8848/iceeboot`，现有请求方法会附加 `/api/v1/...`。
 
 模型连接在后台保存供应商、协议、Base URL、API Key、模型和默认参数。支持 GPT、Claude、Gemini、Qwen、DeepSeek、GLM、Kimi、MiniMax。Qwen 通过自行配置的 OpenAI 兼容接口接入，不包含百炼模型客户端。供应商和具体型号的思考参数、原生结构化输出能力有差异；以所选服务实际支持的能力为准。
 

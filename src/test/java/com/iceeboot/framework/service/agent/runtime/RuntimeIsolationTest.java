@@ -65,6 +65,15 @@ class RuntimeIsolationTest {
                 new SessionSandboxPool.Key("1", "session", 1L, "release", "template", Map.of("a", "b")))) {
             assertThat(second.claim(key, state, 600, 0)).isNull();
         }
+        var settings = new AgentProperties().getE2b();
+        settings.setApiBaseUrl("https://platform.example.invalid");
+        settings.setApiKey("fixture-key");
+        var other = new SessionSandboxPool(database, null,
+                new AgentJsonCodec(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new SandboxPlatform("different", settings, new okhttp3.OkHttpClient()), Clock.systemUTC());
+        assertThat(other.claim(owner, state, 600, 0)).isNull();
+        assertThat(other.instances()).isEmpty();
+        assertThatThrownBy(() -> other.releaseIdle(lease.id)).hasMessageContaining("无法手动回收");
         var current = second.claim(owner, state, 600, 0);
         assertThat(current.id).isEqualTo(lease.id);
         assertThat(pool.claim(owner, state, 600, 0)).isNull();

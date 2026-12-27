@@ -19,6 +19,45 @@ import java.util.concurrent.*;
 
 class AgentLifecycleRegressionTest {
     @Test
+    void directoryFiltersBeforePagingAndKeepsAllOptions() throws Exception {
+        var f = new AgentFixture();
+        var model = f.model();
+        var first = f.save("first", model.id(), List.of(), List.of(), List.of(), List.of(), false, null);
+        f.publish(first);
+        f.save("second", model.id(), List.of(), List.of(), List.of(), List.of(), false, null);
+        assertThat(f.configs.getAgentPage(2, 1, "", null).getRecords().getFirst().draft().code()).isEqualTo("first");
+        assertThat(f.configs.getAgentPage(1, 1, "FIRST", true).getTotal()).isOne();
+        assertThat(f.configs.getAgentPage(1, 1, "first", false).getTotal()).isZero();
+        assertThat(f.configs.getAgentPage(3, 1, "", null).getRecords()).isEmpty();
+        assertThat(f.configs.getAgentOptions()).extracting("code").containsExactly("second", "first");
+    }
+
+    @Test
+    void staleDraftAndReleaseAreRejectedAndPolicyConflictRollsBackEverything() throws Exception {
+        var f = new AgentFixture();
+        var agent = f.save("analyst", f.model().id(), List.of(), List.of(), List.of(), List.of(), false, null);
+        long id = agent.draft().id();
+        var first = new com.iceeboot.framework.dto.update.agent.AgentPublishDTO(agent.draftRevision(), "");
+        var policy = new com.iceeboot.framework.dto.update.agent.MemoryRequest.PolicyDTO(
+                0, true, true, "prompt", java.util.Map.of("city",
+                com.iceeboot.framework.model.agent.memory.MemoryData.FieldType.TEXT));
+        var saved = f.configs.saveDraft(agent.draft(), agent.draftRevision(), null, policy);
+        assertThat(saved.draftRevision()).isEqualTo(2);
+        assertThatThrownBy(() -> f.configs.saveDraft(agent.draft(), 1L, null, null))
+                .isInstanceOf(IceeBootException.class).hasMessageContaining("草稿");
+        assertThatThrownBy(() -> f.configs.publish(id, "1", first)).hasMessageContaining("草稿");
+        assertThatThrownBy(() -> f.configs.saveDraft(agent.draft(), 2L, policy, policy))
+                .hasMessageContaining("记忆");
+        assertThat(f.store.agent(id).draftRevision()).isEqualTo(2);
+        assertThat(f.memorySettings().rule(com.iceeboot.framework.enums.agent.MemoryScope.AGENT_USER, id)
+                .revision()).isZero();
+        var second = new com.iceeboot.framework.dto.update.agent.AgentPublishDTO(2, "");
+        f.configs.publish(id, "1", second);
+        assertThatThrownBy(() -> f.configs.publish(id, "1", second)).hasMessageContaining("正式版本");
+        assertThat(f.store.releases(id)).hasSize(1);
+    }
+
+    @Test
     void concurrentDraftSaveCannotRevertFirstOrLaterPublication() throws Exception {
         for (boolean alreadyPublished : List.of(false, true)) {
             var f = new AgentFixture();
@@ -142,7 +181,7 @@ class AgentLifecycleRegressionTest {
                                             null))
                     .isInstanceOf(DuplicateKeyException.class);
             f.store.deleteAgent(agent.draft().id());
-            assertThatThrownBy(() -> f.store.agentByCode("reusable_agent"))
+            assertThatThrownBy(() -> f.store.getAgentByCode("reusable_agent"))
                     .isInstanceOf(IceeBootException.class);
             assertThat(f.store.release(released.releaseId()).agent().id())
                     .isEqualTo(agent.draft().id());

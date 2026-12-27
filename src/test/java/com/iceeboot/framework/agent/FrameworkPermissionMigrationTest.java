@@ -26,6 +26,58 @@ class FrameworkPermissionMigrationTest {
     private static final String LEGACY_AGENT_LIST = "/v1/agents";
 
     @Test
+    void masterAndRuntimeMigrationsKeepIndependentHistoryAcrossRestarts() throws Exception {
+        var source = source();
+        var jdbc = new JdbcTemplate(source);
+        seedHistoricalState(source, jdbc);
+        jdbc.execute("CREATE TABLE t_agent_schema_history(version INT PRIMARY KEY,description VARCHAR(160),"
+                + "checksum VARCHAR(64),installed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        jdbc.update("INSERT INTO t_agent_schema_history(version,description,checksum) VALUES(36,?,?),(41,?,?)",
+                "V036__sandbox_provider.sql", "9be3df7ab605823f5fead82ca005a69d92ec193ace734e51055ce4795d33c77a",
+                "V041__memory_receipt_index.sql", "3270394cbb0e9c8a974c0cfb7c2272a1c314eb6c8e4e204078915b69c374134e");
+        String history = "SELECT * FROM t_agent_schema_history ORDER BY version";
+        var original = jdbc.queryForList(history);
+        var migrations = new AgentSchemaMigrationService(source);
+        migrations.migrateSchema();
+        migrations.migratePermissions();
+        var upgraded = jdbc.queryForList(history);
+        assertThat(upgraded).hasSize(58).containsAll(original);
+        assertThat(jdbc.queryForList("SELECT description FROM t_agent_schema_history"
+                + " WHERE version BETWEEN 55 AND 60 ORDER BY version", String.class))
+                .containsExactly("V036__model_fallback_and_rates.sql", "V037__agent_jobs.sql",
+                        "V038__agent_job_permissions.sql", "V039__agent_job_queue.sql",
+                        "V040__agent_sandbox_pool.sql", "V041__agent_sandbox_permissions.sql");
+        migrations.migrateSchema();
+        migrations.migratePermissions();
+        assertThat(jdbc.queryForList(history)).isEqualTo(upgraded);
+
+        jdbc.update("UPDATE t_agent_schema_history SET checksum='invalid' WHERE version=41");
+        assertThatThrownBy(migrations::migrateSchema)
+                .isInstanceOf(com.iceeboot.common.exception.IceeBootException.class)
+                .hasMessage(com.iceeboot.common.constant.ResponseMessage.Agent.SCHEMA_CHECKSUM_MISMATCH);
+    }
+
+    @Test
+    void existingRuntimeHistoryIsRecognizedWithoutRenumberingOrReplaying() throws Exception {
+        var source = source();
+        var jdbc = new JdbcTemplate(source);
+        seedHistoricalState(source, jdbc);
+        var migrations = new AgentSchemaMigrationService(source);
+        migrations.migrateSchema();
+        migrations.migratePermissions();
+        // 还原旧运行时分支已按 36–41 登记的测试库。
+        assertThat(jdbc.update("UPDATE t_agent_schema_history SET version=version-19"
+                + " WHERE version BETWEEN 55 AND 60")).isEqualTo(6);
+        String history = "SELECT * FROM t_agent_schema_history ORDER BY version";
+        var original = jdbc.queryForList(history);
+        var permissions = rbacSnapshot(jdbc);
+        migrations.migrateSchema();
+        migrations.migratePermissions();
+        assertThat(jdbc.queryForList(history)).isEqualTo(original);
+        assertSameSnapshot(permissions, rbacSnapshot(jdbc));
+    }
+
+    @Test
     void resumesPartiallyInstalledAuthorizationIndexesWithoutChangingRbac() throws Exception {
         var source = source();
         var jdbc = new JdbcTemplate(source);
@@ -68,10 +120,10 @@ class FrameworkPermissionMigrationTest {
         List<Map<String, Object>> before = rbacSnapshot(jdbc);
         migrations.migratePermissions();
         assertSameSnapshot(before, rbacSnapshot(jdbc));
-        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_agent_schema_history")).isEqualTo(52);
+        assertThat(count(jdbc, "SELECT COUNT(*) FROM t_agent_schema_history")).isEqualTo(56);
 
         List<Endpoint> expected = catalog();
-        assertThat(expected).hasSize(306);
+        assertThat(expected).hasSize(310);
         assertThat(expected.stream().map(Endpoint::key)).doesNotHaveDuplicates();
         assertThat(expected.stream().map(Endpoint::code)).doesNotHaveDuplicates();
         assertThat(dynamicControllerEndpoints()).containsExactlyInAnyOrderElementsOf(
@@ -206,7 +258,7 @@ class FrameworkPermissionMigrationTest {
         var icons = jdbc.queryForList(
                 "SELECT icon FROM t_menu WHERE path LIKE '/admin/agent-console%' AND del_flag=0",
                 String.class);
-        assertThat(icons).hasSize(10).doesNotContainNull().doesNotContain("").doesNotHaveDuplicates();
+        assertThat(icons).hasSize(12).doesNotContainNull().doesNotContain("").doesNotHaveDuplicates();
         assertThat(count(jdbc,
                 "SELECT COUNT(*) FROM t_permission p LEFT JOIN t_permission parent"
                         + " ON parent.id=p.parent_id AND parent.del_flag=0"

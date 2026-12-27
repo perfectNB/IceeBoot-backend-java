@@ -35,7 +35,10 @@ public class AgentSandboxTemplateDO extends IceeBootDO {
     @TableField(value = "enabled", updateStrategy = FieldStrategy.ALWAYS)
     private Boolean enabled;
 
-    @Schema(description = "E2B 模板标识")
+    @Schema(description = "沙箱连接编码，历史模板默认使用 aliyun-e2b")
+    private String provider;
+
+    @Schema(description = "远程模板标识或镜像名称")
     @TableField(value = "template_id", updateStrategy = FieldStrategy.ALWAYS)
     private String templateId;
 

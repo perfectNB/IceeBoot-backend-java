@@ -50,8 +50,8 @@ final class HumanInteractionGate extends ToolBase {
         if (protectedNames.contains("*")) {
             protectedNames.addAll(available);
             if (agent.agent().sandboxEnabled()) {
-                protectedNames.addAll(List.of("execute", "read_file", "write_file", "edit_file",
-                        "list_files", "glob_files", "grep_files", "deliver_artifact", "view_image"));
+                protectedNames.addAll(BuiltinToolNames.SANDBOX);
+                protectedNames.addAll(List.of("deliver_artifact", "view_image"));
             }
         }
         if (protectedNames.contains("execute")) {

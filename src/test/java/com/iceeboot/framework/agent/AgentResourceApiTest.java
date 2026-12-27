@@ -216,6 +216,23 @@ class AgentResourceApiTest {
                             .getContentAsString();
             long agentId =
                     f.json.readTree(agentResponse).path("result").path("draft").path("id").asLong();
+            mvc.perform(get("/v1/agent-console/agents").param("pageNum", "1").param("published", "false"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.total").value(1))
+                    .andExpect(jsonPath("$.result.records[0].draftRevision").value(1));
+            mvc.perform(get("/v1/agent-console/agents").param("view", "options"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].code").value("analyst"))
+                    .andExpect(jsonPath("$.result[0].prompt").doesNotExist());
+            var update = (com.fasterxml.jackson.databind.node.ObjectNode) f.json.readTree(agentResponse)
+                    .path("result").path("draft");
+            update.put("draftRevision", 1);
+            update.putObject("privatePolicy").put("revision", 0).put("prompt", "test").putObject("fields").put("city", "TEXT");
+            mvc.perform(put("/v1/agent-console/agents").contentType(MediaType.APPLICATION_JSON).content(update.toString()))
+                    .andExpect(status().isForbidden());
+            when(users.getUserPermissions(1L)).thenReturn(List.of("ai:memory:policy-write:api"));
+            mvc.perform(put("/v1/agent-console/agents").contentType(MediaType.APPLICATION_JSON).content(update.toString()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.draftRevision").value(2));
+            mvc.perform(put("/v1/agent-console/agents").contentType(MediaType.APPLICATION_JSON).content(update.toString()))
+                    .andExpect(status().isConflict());
             mvc.perform(post("/v1/agent-console/agents/" + agentId + "/publish"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.result.version").value(1));

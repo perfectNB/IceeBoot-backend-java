@@ -55,7 +55,9 @@ class AgentKnowledgeUpgradeTest {
         fixture = new AgentFixture();
         var proxy = new ProxyFactory(new AgentKnowledgeDocumentServiceImpl(fixture.jdbc, fixture.secrets));
         var transactions = new DataSourceTransactionManager(fixture.jdbc.getDataSource());
-        proxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
+        var attributes = new AnnotationTransactionAttributeSource();
+        attributes.setEmbeddedValueResolver(new org.springframework.core.env.StandardEnvironment()::resolveRequiredPlaceholders);
+        proxy.addAdvice(new TransactionInterceptor(transactions, attributes));
         documents = (IAgentKnowledgeDocumentService) proxy.getProxy();
         first = library("travel");
         second = library("cost");

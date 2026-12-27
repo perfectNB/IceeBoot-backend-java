@@ -1,6 +1,7 @@
 package com.iceeboot.framework.service.agent.impl;
 
 import com.iceeboot.framework.service.agent.memory.MemorySettingsService;
+import com.iceeboot.framework.service.agent.sandbox.AgentSandboxRegistry;
 import com.iceeboot.framework.service.agent.runtime.McpToolDirectory;
 import com.iceeboot.framework.vo.agent.AgentMcpToolVO;
 
@@ -8,32 +9,39 @@ import com.iceeboot.common.constant.ResponseMessage;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.enums.agent.*;
 import com.iceeboot.framework.model.agent.*;
+import com.iceeboot.common.core.domain.PageResult;
+import com.iceeboot.framework.vo.agent.AgentOptionVO;
+import com.iceeboot.framework.dto.update.agent.MemoryRequest;
+import com.iceeboot.framework.dto.update.agent.AgentPublishDTO;
 import com.iceeboot.framework.service.agent.*;
 import com.iceeboot.framework.service.agent.IAgentPersistenceService;
 import com.iceeboot.framework.service.agent.convert.AgentModelConverter;
 import com.iceeboot.framework.service.agent.runtime.KnowledgeSearchTool;
+import com.iceeboot.framework.service.agent.runtime.BuiltinToolNames;
 import com.iceeboot.framework.service.agent.runtime.SchemaSupport;
 import com.iceeboot.framework.service.agent.security.AgentSecrets;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.net.URI;
+import com.iceeboot.framework.service.agent.support.AgentConfigValidator;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.*;
 
 @Service
 public class AgentConfigurationServiceImpl implements IAgentConfigurationService {
     private final IAgentPersistenceService store;
     private final AgentSecrets secrets;
+    private final AgentSandboxRegistry sandboxRegistry;
 
     private final MemorySettingsService memory;
     private final IAgentKnowledgeDocumentService knowledgeDocuments;
 
     /** 注入本地库服务，发布和预检时核对文档归属。 */
     public AgentConfigurationServiceImpl(IAgentPersistenceService store, AgentSecrets secrets,
-            MemorySettingsService memory, IAgentKnowledgeDocumentService knowledgeDocuments) {
+            MemorySettingsService memory, IAgentKnowledgeDocumentService knowledgeDocuments,
+            AgentSandboxRegistry sandboxRegistry) {
+        this.sandboxRegistry = sandboxRegistry;
         this.knowledgeDocuments = knowledgeDocuments;
         this.memory = memory;
         this.store = store;
@@ -48,7 +56,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     /** 保存模型及视觉配置，保留原有密钥合并规则。 */
     @Override
     public ModelConfig saveModel(ModelConfig m) {
-        endpoint(m.baseUrl());
+        AgentConfigValidator.validateEndpoint(m.baseUrl());
         require((m.inputPricePerMillion() == null) == (m.outputPricePerMillion() == null),
                 ResponseMessage.Agent.MODEL_PRICE_PAIR_REQUIRED);
         if (m.provider() == Provider.CLAUDE && m.protocol() != Protocol.ANTHROPIC
@@ -61,7 +69,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
             throw new IceeBootException(ResponseMessage.Agent.MODEL_OPENAI_PROTOCOL_REQUIRED);
         if (m.provider() != Provider.GPT && m.protocol() == Protocol.OPENAI_RESPONSES)
             throw new IceeBootException(ResponseMessage.Agent.MODEL_RESPONSES_PROVIDER_UNSUPPORTED);
-        generation(m.generation());
+        AgentConfigValidator.validateGeneration(m.generation());
         String previous = m.id() == null ? null : store.model(m.id()).apiKey();
         var saved =
                 new ModelConfig(
@@ -98,7 +106,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     /** 只测试编辑态表单，禁止跨类型、跨地址借用已保存的请求头。 */
     @Override
     public List<AgentMcpToolVO> discoverMcp(Long id, String url, Map<String, String> headers) {
-        endpoint(url);
+        AgentConfigValidator.validateEndpoint(url);
         McpConfig original = null;
         if (id != null) {
             Capability old = store.capability(id);
@@ -127,29 +135,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     @Override
     public Capability saveCapability(Capability c) {
         if (c.kind() == CapabilityKind.TOOL || c.kind() == CapabilityKind.KNOWLEDGE) {
-            require(
-                    !c.code().startsWith("agent_")
-                            && !Set.of(
-                                            "execute",
-                                            "read_file",
-                                            "write_file",
-                                            "edit_file",
-                                            "glob",
-                                            "grep",
-                                            "list_files",
-                                            "glob_files",
-                                            "grep_files",
-                                            "load_skill_through_path",
-                                            "reset_tools",
-                                            "generate_response",
-                                            "wait_async_results",
-                                            "plan_enter",
-                                            "plan_write",
-                                            "plan_exit",
-                                            "todo_write", "deliver_artifact",
-                                            "ask_human", "recall_history", "agent_memory_search", "view_image")
-                                    .contains(c.code()),
-                    ResponseMessage.Agent.TOOL_CODE_RESERVED);
+            require(!BuiltinToolNames.reserved(c.code()), ResponseMessage.Agent.TOOL_CODE_RESERVED);
         }
         Capability old = c.id() == null ? null : store.capability(c.id());
         if (old != null && (old.kind() != c.kind() || !old.code().equals(c.code())))
@@ -178,7 +164,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                                     <= SkillConfig.MAX_TOTAL_RESOURCE_BYTES,
                             ResponseMessage.Agent.SKILL_RESOURCES_TOO_LARGE);
                     for (var e : skill.resources().entrySet()) {
-                        resourcePath(e.getKey());
+                        AgentConfigValidator.validateResourcePath(e.getKey());
                         require(
                                 e.getValue() != null && e.getValue().length() <= SkillConfig.MAX_RESOURCE_CHARACTERS,
                                 ResponseMessage.Agent.SKILL_RESOURCE_CONTENT_TOO_LONG);
@@ -234,7 +220,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                     require(
                             tool.permissionCode() != null && !tool.permissionCode().isBlank(),
                             ResponseMessage.Agent.TOOL_PROJECT_PERMISSION_REQUIRED);
-                } else endpoint(tool.url());
+                } else AgentConfigValidator.validateEndpoint(tool.url());
                 if (tool.kind() == ToolKind.HTTP)
                     require(
                             tool.method() != null
@@ -261,7 +247,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
             }
             case MCP -> {
                 require(mcp != null, ResponseMessage.Agent.MCP_CONFIG_REQUIRED);
-                endpoint(mcp.url());
+                AgentConfigValidator.validateEndpoint(mcp.url());
                 var tools = mcp.allowedTools();
                 require(tools != null && !tools.isEmpty(), ResponseMessage.Agent.MCP_ALLOWED_TOOLS_REQUIRED);
                 var selected = new HashSet<String>();
@@ -290,6 +276,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                                 && sandbox.templateId() != null
                                 && !sandbox.templateId().isBlank(),
                         ResponseMessage.Agent.SANDBOX_TEMPLATE_REQUIRED);
+                if (c.enabled()) sandboxRegistry.validate(sandbox);
                 skill = null;
                 tool = null;
                 mcp = null;
@@ -318,13 +305,33 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
     }
 
     @Override
+    public List<AgentOptionVO> getAgentOptions() {
+        return store.getAgentOptions();
+    }
+
+    @Override
+    public PageResult<AgentView> getAgentPage(int page, int size, String keyword, Boolean published) {
+        var result = store.getAgentPage(page, size, keyword, published);
+        return PageResult.of(result.getRecords().stream().map(this::mask).toList(), result.getTotal(),
+                result.getCurrent(), result.getSize());
+    }
+
+    @Override
     public AgentView agent(long id) {
         return mask(store.agent(id));
     }
 
     /** 保存前检查人工确认配置，实际工具名称在发布时核对。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AgentView saveAgent(AgentSpec a) {
+        return saveDraft(a, null, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AgentView saveDraft(AgentSpec a, Long revision, MemoryRequest.PolicyDTO privatePolicy,
+            MemoryRequest.PolicyDTO sharedPolicy) {
         var limits = a.runLimits();
         if (limits != null) {
             if (Boolean.TRUE.equals(limits.requirePlan())) require(a.planMode(), ResponseMessage.Agent.CHECK_PLAN_CONFIG);
@@ -343,10 +350,14 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         for (String name : a.confirmTools()) {
             require(!name.isBlank() && name.length() <= 256, ResponseMessage.Agent.CONFIRM_TOOLS_INVALID);
         }
-        AgentSpec old = a.id() == null ? null : store.agent(a.id()).draft();
+        AgentView current = a.id() == null ? null : store.agent(a.id());
+        long observed = current == null ? 0 : current.draftRevision();
+        if (revision != null && revision != observed)
+            throw new IceeBootException(409, ResponseMessage.Agent.DRAFT_STALE);
+        AgentSpec old = current == null ? null : current.draft();
         if (old != null && !old.code().equals(a.code()))
             throw new IceeBootException(ResponseMessage.Agent.AGENT_CODE_IMMUTABLE);
-        generation(a.generation());
+        AgentConfigValidator.validateGeneration(a.generation());
         if (a.fallbackModelConfigId() != null) fallback(a, store.model(a.modelConfigId()));
         if (a.environment() != null)
             for (String key : a.environment().keySet())
@@ -360,20 +371,35 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         SchemaSupport.checkSchema(a.outputSchema());
         AgentSpec saved =
                 environment(a, protect(a.environment(), old == null ? null : old.environment()));
-        long id = store.saveAgent(saved);
+        long id = store.saveAgent(saved, observed);
+        if (privatePolicy != null || sharedPolicy != null) {
+            memory.saveDraftPolicies(id, saved.modelConfigId(), privatePolicy, sharedPolicy);
+        }
         return agent(id);
     }
 
     @Transactional
     @Override
     public ReleaseView publish(long id, String user) {
+        return publish(id, user, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ReleaseView publish(long id, String user, AgentPublishDTO expected) {
         store.lockAgent(id);
+        if (expected != null) {
+            var current = store.agent(id);
+            if (current.draftRevision() != expected.draftRevision())
+                throw new IceeBootException(409, ResponseMessage.Agent.DRAFT_STALE);
+            if (!Objects.equals(current.activeReleaseId(), expected.activeReleaseId()))
+                throw new IceeBootException(409, ResponseMessage.Agent.RELEASE_STALE);
+        }
         PublishedAgent preview = preview(id);
         String releaseId = UUID.randomUUID().toString();
         PublishedAgent published = new PublishedAgent(releaseId,store.nextVersion(id),preview.agent(),
                 preview.model(),preview.capabilities(),preview.children(), memory.releaseRules(id), preview.fallbackModel());
-        store.publish(published,user);
-        return store.releases(id).stream().filter(r -> r.id().equals(releaseId)).findFirst().orElseThrow();
+        return store.publish(published,user);
     }
 
     @Transactional
@@ -383,9 +409,8 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         PublishedAgent previous = store.release(releaseId);
         require(Objects.equals(previous.agent().id(),id),ResponseMessage.Agent.RELEASE_AGENT_MISMATCH);
         String nextId = UUID.randomUUID().toString();
-        store.publish(new PublishedAgent(nextId,store.nextVersion(id),previous.agent(),previous.model(),
+        return store.publish(new PublishedAgent(nextId,store.nextVersion(id),previous.agent(),previous.model(),
                 previous.capabilities(),previous.children(),previous.memoryRules(), previous.fallbackModel()),user);
-        return store.releases(id).stream().filter(r -> r.id().equals(nextId)).findFirst().orElseThrow();
     }
 
     /** 基于锁定的正式版本只替换选中项，草稿、子版本、模型密钥和记忆规则保持原值。 */
@@ -417,8 +442,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         validateTree(next, new HashSet<>(), 0);
         validateReleasedBindings(next);
         if (spec.runLimits() != null && spec.runLimits().limitsCost()) requirePrices(next);
-        store.publish(next, user);
-        return store.releases(id).stream().filter(version -> version.id().equals(nextId)).findFirst().orElseThrow();
+        return store.publish(next, user);
     }
 
     /** 不允许单项发布扩大工具授权，解绑后移除不再被任何技能或直接授权使用的工具。 */
@@ -489,7 +513,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 bind(capabilities, c.skill().toolIds(), CapabilityKind.TOOL);
         for (var capability : capabilities.values()) {
             if (capability.kind() == CapabilityKind.TOOL || capability.kind() == CapabilityKind.KNOWLEDGE) {
-                require(!Set.of("ask_human", "recall_history", "agent_memory_search", "view_image").contains(capability.code()),
+                require(!BuiltinToolNames.reserved(capability.code()),
                         ResponseMessage.Agent.TOOL_CODE_RESERVED);
             }
         }
@@ -499,6 +523,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                     a.sandboxTemplateId() != null,
                     ResponseMessage.Agent.SANDBOX_TEMPLATE_NOT_SELECTED);
             bind(capabilities, List.of(a.sandboxTemplateId()), CapabilityKind.SANDBOX);
+            sandboxRegistry.validate(capabilities.get(a.sandboxTemplateId()).sandbox());
         }
         if (!a.sandboxEnabled())
             for (Capability c : capabilities.values())
@@ -575,8 +600,8 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
         }
         for (var child : children) names.add("agent_" + child.agent().code());
         if (spec.sandboxEnabled()) {
-            names.addAll(List.of("execute", "read_file", "write_file", "edit_file", "list_files", "glob_files", "grep_files",
-                    "deliver_artifact"));
+            names.addAll(BuiltinToolNames.SANDBOX);
+            names.add("deliver_artifact");
             if (model.visionEnabled()) names.add("view_image");
         }
         require(names.containsAll(spec.confirmTools()), ResponseMessage.Agent.CONFIRM_TOOLS_INVALID);
@@ -618,53 +643,6 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
             if (c.tool() != null) SchemaSupport.checkSchema(c.tool().inputSchema());
             out.put(id, c);
         }
-    }
-
-    private void generation(Generation g) {
-        if (g == null) return;
-        if (g.extra() != null) {
-            Set<String> reserved =
-                    Set.of(
-                            "model",
-                            "messages",
-                            "tools",
-                            "tool_choice",
-                            "stream",
-                            "api_key",
-                            "base_url",
-                            "response_format");
-            require(
-                    Collections.disjoint(g.extra().keySet(), reserved),
-                    ResponseMessage.Agent.GENERATION_RESERVED_PARAMETER);
-        }
-    }
-
-    public static void endpoint(String value) {
-        try {
-            URI u = URI.create(value);
-            require(
-                    Set.of("https", "http").contains(u.getScheme())
-                            && u.getHost() != null
-                            && u.getUserInfo() == null
-                            && u.getFragment() == null,
-                    ResponseMessage.Agent.ENDPOINT_INVALID);
-        } catch (IceeBootException e) {
-            throw e;
-        } catch (RuntimeException e) {
-            throw new IceeBootException(ResponseMessage.Agent.ENDPOINT_INVALID, e);
-        }
-    }
-
-    public static void resourcePath(String path) {
-        require(
-                path != null
-                        && !path.isBlank()
-                        && !path.contains("\\")
-                        && !path.contains("\u0000")
-                        && !Path.of(path).isAbsolute()
-                        && !Arrays.asList(path.split("/")).contains("..")
-                        && !path.equals("SKILL.md"),
-                ResponseMessage.Agent.SKILL_RESOURCE_PATH_INVALID);
     }
 
     private static void require(boolean ok, String message) {
@@ -747,7 +725,7 @@ public class AgentConfigurationServiceImpl implements IAgentConfigurationService
                 environment(v.draft(), mask(v.draft().environment())),
                 v.activeReleaseId(),
                 v.activeVersion(),
-                v.callCount(), v.totalInputTokens(), v.totalOutputTokens(), v.totalCachedTokens());
+                v.callCount(), v.totalInputTokens(), v.totalOutputTokens(), v.totalCachedTokens(), v.draftRevision());
     }
 
     /** 仅替换环境变量，保留完整的交互和检索策略。 */

@@ -48,6 +48,45 @@ class PaymentCallbackTest {
     PayService strategy;
     TransactionTemplate tx;
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void channelTimeoutLeavesCommittedOrderAndTermsWithoutAnOpenTransaction() throws Exception {
+        var redis = mock(RedisTemplate.class, RETURNS_DEEP_STUBS);
+        when(redis.opsForValue().setIfAbsent(anyString(), eq("1"), eq(5L), any())).thenReturn(true);
+        var configs = mock(IPayConfigService.class);
+        var config = new PayConfigDO().setAmount(1250).setConfigName("Test").setPayCode("TEST_HOOK");
+        when(configs.getById(5L)).thenReturn(config);
+        var factory = mock(PayFactory.class);
+        when(factory.hasStrategy("TEST_HOOK")).thenReturn(true);
+        var client = mock(YunGouPayClient.class);
+        var proxy = new org.springframework.aop.framework.ProxyFactory(new PaymentOrderWriter(mapper, terms));
+        proxy.addAdvice(new org.springframework.transaction.interceptor.TransactionInterceptor(tx.getTransactionManager(),
+                new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
+        var writer = (PaymentOrderWriter) proxy.getProxy();
+        var service = new PayRecordServiceImpl(configs, redis, factory, mock(ISysUserService.class), client,
+                terms, writer, java.util.List.of());
+        when(client.cashierPay(any())).thenAnswer(invocation -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive()).isFalse();
+            var request = invocation.getArgument(0, com.iceeboot.common.service.pay.client.YunGouCashierPayRequest.class);
+            var order = mapper.selectByOutTradeNoForUpdate(request.getOutTradeNo());
+            assertThat(order.getPayStatus()).isOne();
+            assertThat(terms.payCode(order.getId())).isEqualTo("TEST_HOOK");
+            throw new java.net.SocketTimeoutException("sensitive provider message");
+        });
+        try (var token = mockStatic(com.iceeboot.common.utils.TokenUtils.class)) {
+            token.when(com.iceeboot.common.utils.TokenUtils::getCurrentUserId).thenReturn(7L);
+            assertThatThrownBy(() -> service.createPaymentQR(5L)).hasMessageContaining("核对订单状态")
+                    .hasMessageNotContaining("sensitive");
+        }
+        verify(client).cashierPay(any());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_pay_order_terms", Integer.class)).isOne();
+        var broken = new PayRecordDO().setOutTradeNo("rollback").setPayStatus(1).setUserId(7L);
+        assertThatThrownBy(() -> writer.create(broken, com.iceeboot.framework.enums.pay.PaymentChannel.YUNGOUOS, null))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(mapper.selectByOutTradeNoForUpdate("rollback")).isNull();
+    }
+
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setup() throws Exception {
@@ -79,7 +118,7 @@ class PaymentCallbackTest {
         when(payFactory.hasStrategy("TEST_HOOK")).thenReturn(true);
         when(payFactory.getStrategy("TEST_HOOK")).thenReturn(strategy);
         service = new PayRecordServiceImpl(configs, mock(RedisTemplate.class), payFactory,
-                mock(ISysUserService.class), mock(YunGouPayClient.class), terms, java.util.List.of());
+                mock(ISysUserService.class), mock(YunGouPayClient.class), terms, new PaymentOrderWriter(mapper, terms), java.util.List.of());
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
         ReflectionTestUtils.setField(service, "key", KEY);
         ReflectionTestUtils.setField(service, "mchId", "merchant-fixture");
@@ -109,7 +148,7 @@ class PaymentCallbackTest {
         return tx.execute(status -> service.handlePaymentCallback(request));
     }
 
-    PayRecordDO order() { return service.getByOutTradeNo("order-fixture"); }
+    PayRecordDO order() { return service.getPayRecordByOutTradeNo("order-fixture"); }
 
     @ParameterizedTest
     @CsvSource({"0,12.50,merchant-fixture", "1,12.51,merchant-fixture",

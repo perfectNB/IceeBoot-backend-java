@@ -116,7 +116,7 @@ class AgentScheduleWorkerTest {
         var store = mock(IAgentPersistenceService.class);
         var view = mock(AgentView.class); var parent = mock(PublishedAgent.class); var child = mock(PublishedAgent.class);
         var spec = mock(AgentSpec.class); var capability = mock(Capability.class); var tool = mock(ToolConfig.class);
-        when(store.agentByCode("daily")).thenReturn(view); when(view.activeReleaseId()).thenReturn("release");
+        when(store.getAgentByCode("daily")).thenReturn(view); when(view.activeReleaseId()).thenReturn("release");
         when(store.release("release")).thenReturn(parent); when(parent.agent()).thenReturn(spec); when(spec.enabled()).thenReturn(true);
         when(parent.capabilities()).thenReturn(List.of()); when(parent.children()).thenReturn(List.of(child));
         when(child.capabilities()).thenReturn(List.of(capability)); when(capability.tool()).thenReturn(tool); when(tool.projectApi()).thenReturn(true);

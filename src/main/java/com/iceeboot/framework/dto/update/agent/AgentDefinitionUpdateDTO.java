@@ -20,4 +20,17 @@ public class AgentDefinitionUpdateDTO extends AgentDefinitionDTO {
     @Positive(message = ResponseMessage.Agent.ID_INVALID)
     @Schema(description = "主键ID")
     private Long id;
+
+    @Positive
+    @Schema(description = "编辑时读取的草稿修订号")
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private Long draftRevision;
+
+    @jakarta.validation.Valid
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private MemoryRequest.PolicyDTO privatePolicy;
+
+    @jakarta.validation.Valid
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private MemoryRequest.PolicyDTO sharedPolicy;
 }

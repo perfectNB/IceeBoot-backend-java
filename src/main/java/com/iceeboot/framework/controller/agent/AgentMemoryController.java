@@ -41,7 +41,7 @@ public class AgentMemoryController {
     @RequirePermission(dynamic = true)
     @Operation(summary = "智能体选项")
     public R<List<MemoryView.Agent>> agents() {
-        return R.ok(store.agents().stream().map(view -> new MemoryView.Agent(view.draft().id(), view.draft().name())).toList());
+        return R.ok(store.getAgentOptions().stream().map(view -> new MemoryView.Agent(view.id(), view.name())).toList());
     }
 
     @GetMapping("/policies/{scope}/{agent}")

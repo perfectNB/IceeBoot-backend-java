@@ -17,7 +17,7 @@ public interface ISocialService extends IService<SocialDO> {
      * @param platform
      * @return
      */
-    SocialDO findByOpenIdAndPlatform(String openId, Integer platform);
+    SocialDO getSocialByOpenIdAndPlatform(String openId, Integer platform);
 
     /**
      * 通过userId和平台获取
@@ -25,14 +25,14 @@ public interface ISocialService extends IService<SocialDO> {
      * @param platform
      * @return
      */
-    SocialDO findByRelateUsernameAndPlatform(String relateUsername, Integer platform);
+    SocialDO getSocialByUsernameAndPlatform(String relateUsername, Integer platform);
 
     /**
      * 通过relateUsername获取
      * @param relateUsername
      * @return
      */
-    List<SocialDO> findByRelateUsername(String relateUsername);
+    List<SocialDO> getSocialListByUsername(String relateUsername);
 
 //    /**
 //     * 分页多条件获取

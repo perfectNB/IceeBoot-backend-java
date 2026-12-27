@@ -2140,5 +2140,33 @@
     "name": "下载知识库原件",
     "code": "ai:knowledge:source:api",
     "parentCode": "ai:knowledge"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agent-console/sandbox-connections",
+    "name": "查看沙箱连接",
+    "code": "ai:sandbox:connection:list:api",
+    "parentCode": "ai:sandbox"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/sandbox-connections",
+    "name": "新增沙箱连接",
+    "code": "ai:sandbox:connection:create:api",
+    "parentCode": "ai:sandbox"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/agent-console/sandbox-connections/{code}",
+    "name": "更新沙箱连接",
+    "code": "ai:sandbox:connection:update:api",
+    "parentCode": "ai:sandbox"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agent-console/sandbox-connections/{code}/test",
+    "name": "测试沙箱连接",
+    "code": "ai:sandbox:connection:test:api",
+    "parentCode": "ai:sandbox"
   }
 ]

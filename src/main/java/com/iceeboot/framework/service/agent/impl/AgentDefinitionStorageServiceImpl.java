@@ -1,6 +1,8 @@
 package com.iceeboot.framework.service.agent.impl;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.iceeboot.common.constant.ResponseMessage;
+import com.iceeboot.common.core.domain.PageResult;
 import com.iceeboot.common.exception.IceeBootException;
 import com.iceeboot.framework.entity.agent.*;
 import com.iceeboot.framework.enums.agent.*;
@@ -8,9 +10,8 @@ import com.iceeboot.framework.mapper.agent.*;
 import com.iceeboot.framework.model.agent.*;
 import com.iceeboot.framework.service.agent.*;
 import com.iceeboot.framework.service.agent.support.AgentJsonCodec;
-
+import com.iceeboot.framework.vo.agent.AgentOptionVO;
 import lombok.RequiredArgsConstructor;
-
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -33,12 +34,30 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
 
     @Override
     public List<AgentView> agents() {
-        return agents.selectWithStats(null, null).stream().map(this::view).toList();
+        return views(agents.selectDirectoryIds(null, null, 0, 1000));
+    }
+
+    private List<AgentView> views(List<Long> ids) {
+        return ids.isEmpty() ? List.of() : agents.selectWithStats(ids).stream().map(this::view).toList();
+    }
+
+    @Override
+    public List<AgentOptionVO> getAgentOptions() {
+        return agents.selectOptions();
+    }
+
+    @Override
+    public PageResult<AgentView> getAgentPage(int page, int size, String keyword, Boolean published) {
+        long count = agents.countDirectory(keyword, published);
+        long offset = (long) (page - 1) * size;
+        List<AgentView> rows = offset >= count ? List.of()
+                : views(agents.selectDirectoryIds(keyword, published, offset, size));
+        return PageResult.of(rows, count, (long) page, (long) size);
     }
 
     @Override
     public AgentView agent(long id) {
-        return agents.selectWithStats(id, null).stream()
+        return agents.selectWithStats(List.of(id)).stream()
                 .findFirst()
                 .map(this::view)
                 .orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.AGENT_NOT_FOUND));
@@ -46,7 +65,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
 
     /** 按编码调用不加载统计字段。 */
     @Override
-    public AgentView agentByCode(String code) {
+    public AgentView getAgentByCode(String code) {
         return agents.selectForExecution(code)
                 .map(this::view)
                 .orElseThrow(() -> new IceeBootException(ResponseMessage.Agent.AGENT_NOT_FOUND));
@@ -54,7 +73,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
 
     /** 保存草稿及其人工协作和知识库规则，不影响已发布的版本。 */
     @Override
-    public long saveAgent(AgentSpec a) {
+    public long saveAgent(AgentSpec a, long revision) {
         AgentDefinitionDO row = new AgentDefinitionDO();
         row.setId(a.id());
         row.setCode(a.code());
@@ -90,9 +109,21 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
                     required(agents.selectById(a.id()), ResponseMessage.Agent.AGENT_NOT_FOUND);
             if (!old.getCode().equals(a.code()))
                 throw new IceeBootException(ResponseMessage.Agent.AGENT_CODE_IMMUTABLE);
-            changed(agents.updateById(row), ResponseMessage.Agent.AGENT_NOT_FOUND);
+            row.setDraftRevision(revision + 1);
+            if (agents.update(row, new LambdaUpdateWrapper<AgentDefinitionDO>()
+                    .eq(AgentDefinitionDO::getId, a.id())
+                    .eq(AgentDefinitionDO::getDraftRevision, revision)) != 1) {
+                throw new IceeBootException(409, ResponseMessage.Agent.DRAFT_STALE);
+            }
         }
         return row.getId();
+    }
+
+    @Override
+    public void advanceDraftRevision(long id) {
+        changed(agents.update(null, new LambdaUpdateWrapper<AgentDefinitionDO>()
+                .eq(AgentDefinitionDO::getId, id).setSql("draft_revision = draft_revision + 1")),
+                ResponseMessage.Agent.AGENT_NOT_FOUND);
     }
 
     /** 从草稿恢复能力、确认和检索规则，兼容未配置的旧记录。 */
@@ -126,7 +157,7 @@ public class AgentDefinitionStorageServiceImpl implements IAgentDefinitionStorag
                         codec.read(r.getRunLimitsJson(), AgentRunLimits.class),
                         codec.read(r.getKnowledgeSearchJson(), AgentKnowledgeSearch.class));
         return new AgentView(draft, r.getActiveReleaseId(), r.getActiveVersion(), r.getCallCount(),
-                r.getTotalInputTokens(), r.getTotalOutputTokens(), r.getTotalCachedTokens());
+                r.getTotalInputTokens(), r.getTotalOutputTokens(), r.getTotalCachedTokens(), r.getDraftRevision());
     }
 
     /** 智能体与事件绑定在同一事务内移除，历史通知不再发出。 */

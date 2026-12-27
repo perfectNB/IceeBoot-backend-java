@@ -4,21 +4,25 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.iceeboot.common.core.domain.PageResult;
 import com.iceeboot.common.exception.IceeBootException;
-import com.iceeboot.common.utils.RedisUtils;
 import com.iceeboot.framework.dto.create.redis.CreateRedisKeyDTO;
 import com.iceeboot.framework.query.redis.RedisQuery;
 import com.iceeboot.framework.service.redis.RedisService;
 import com.iceeboot.framework.vo.redis.RedisKeyVO;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.redis.connection.DataType;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 /**
  * Redis管理服务实现类
@@ -30,45 +34,32 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class RedisServiceImpl implements RedisService {
 
-    private final RedisUtils redisUtils;
+    private static final int MAX_ITEMS = 100;
+    private static final int MAX_BYTES = 16384;
     private final RedisTemplate<String, Object> redisTemplate;
 
     @Override
     public PageResult<RedisKeyVO> getRedisKeys(RedisQuery query) {
-        // 获取所有键
-        Set<String> keys = redisTemplate.keys("*");
-        
-        // 过滤键名
-        if (StringUtils.hasText(query.getKey())) {
-            keys = keys.stream()
-                    .filter(key -> key.contains(query.getKey()))
-                    .collect(Collectors.toSet());
-        }
-        
-        // 过滤类型
+        int page = query.getPageNum() == null ? 1 : Math.max(1, query.getPageNum());
+        int size = query.getPageSize() == null ? 10 : Math.clamp(query.getPageSize(), 1, MAX_ITEMS);
+        long offset = (long) (page - 1) * size;
+        var options = ScanOptions.scanOptions().count(256);
         if (StringUtils.hasText(query.getType())) {
-            keys = keys.stream()
-                    .filter(key -> {
-                        String type = redisTemplate.type(key).code();
-                        return query.getType().equals(type);
-                    })
-                    .collect(Collectors.toSet());
+            if (!List.of("string", "hash", "list", "set", "zset", "stream").contains(query.getType()))
+                return PageResult.of(List.of(), 0L, (long) page, (long) size);
+            options.type(query.getType());
         }
-        
-        // 分页处理
-        List<String> keyList = keys.stream().collect(Collectors.toList());
-        int total = keyList.size();
-        int start = (query.getPageNum() - 1) * query.getPageSize();
-        int end = Math.min(start + query.getPageSize(), total);
-        
-        List<String> pageKeys = keyList.subList(start, end);
-        
-        // 转换为VO
-        List<RedisKeyVO> redisKeyVOList = pageKeys.stream()
-                .map(this::convertToVO)
-                .collect(Collectors.toList());
-        
-        return PageResult.of(redisKeyVOList, (long) total, (long) query.getPageNum(), (long) query.getPageSize());
+        // 保留页码与总数契约。SCAN 不是一致性快照，只保存当前页，关键字按字面匹配。
+        var keys = new LinkedHashSet<String>();
+        long total = 0;
+        try (var cursor = redisTemplate.scan(options.build())) {
+            while (cursor.hasNext()) {
+                String key = cursor.next();
+                if (StringUtils.hasText(query.getKey()) && !key.contains(query.getKey())) continue;
+                if (total++ >= offset && keys.size() < size) keys.add(key);
+            }
+        }
+        return PageResult.of(readKeys(List.copyOf(keys)), total, (long) page, (long) size);
     }
 
     @Override
@@ -143,83 +134,97 @@ public class RedisServiceImpl implements RedisService {
                 redisTemplate.expire(key, ttl, TimeUnit.SECONDS);
             }
         } catch (Exception e) {
-            throw new RuntimeException("创建Redis键失败: " + e.getMessage(), e);
+            throw new IceeBootException("创建Redis键失败");
         }
     }
 
     @Override
     public RedisKeyVO getRedisKeyDetail(String key) {
-        if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
-            return null;
-        }
-        return convertToVO(key);
+        var rows = readKeys(List.of(key));
+        return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    /**
-     * 转换为VO对象
-     */
-    private RedisKeyVO convertToVO(String key) {
-        RedisKeyVO vo = new RedisKeyVO();
-        vo.setKey(key);
-        
-        try {
-            // 检查key是否存在
-            if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
-                vo.setType("none");
-                vo.setValue(null);
-                vo.setTtl(-2L); // -2表示key不存在
-                vo.setSize("0");
-                return vo;
+    private List<RedisKeyVO> readKeys(List<String> keys) {
+        if (keys.isEmpty()) return List.of();
+        var metadata = redisTemplate.executePipelined((RedisCallback<Object>) connection -> {
+            for (String key : keys) {
+                byte[] raw = redisTemplate.getStringSerializer().serialize(key);
+                connection.keyCommands().type(raw);
+                connection.keyCommands().ttl(raw);
             }
-            
-            // 获取类型
-            String type = redisTemplate.type(key).code();
-            vo.setType(type);
-            
-            // 根据类型获取值
-            Object value = getValueByType(key, type);
-            vo.setValue(value);
-            
-            // 获取TTL
-            Long expire = redisTemplate.getExpire(key, TimeUnit.SECONDS);
-            vo.setTtl(expire);
-            
-            // 计算大小（估算）
-            String valueStr = value != null ? value.toString() : "";
-            vo.setSize(String.valueOf(valueStr.getBytes().length));
-            
-        } catch (Exception e) {
-            // 处理Redis异常，返回错误信息
-            vo.setType("error");
-            vo.setValue("获取失败: " + e.getMessage());
-            vo.setTtl(-1L);
-            vo.setSize("0");
+            return null;
+        });
+        var rows = new ArrayList<RedisKeyVO>(keys.size());
+        for (int i = 0; i < keys.size(); i++) {
+            var type = (DataType) metadata.get(i * 2);
+            var ttl = (Long) metadata.get(i * 2 + 1);
+            if (type == DataType.NONE || ttl == null || ttl == -2) continue;
+            var row = new RedisKeyVO();
+            row.setKey(keys.get(i));
+            row.setType(type.code());
+            row.setTtl(ttl);
+            try {
+                Object value = preview(row, type);
+                row.setValue(value);
+                if (row.getSize() == null) {
+                    row.setSize(String.valueOf(String.valueOf(value).getBytes(StandardCharsets.UTF_8).length));
+                }
+            } catch (RuntimeException changed) {
+                row.setValue("无法预览");
+                row.setSize("0");
+            }
+            rows.add(row);
         }
-        
-        return vo;
+        return rows;
     }
-    
-    /**
-     * 根据类型获取值
-     */
-    private Object getValueByType(String key, String type) {
-        try {
-            switch (type.toLowerCase()) {
-                case "string":
-                    return redisTemplate.opsForValue().get(key);
-                case "hash":
-                    return redisTemplate.opsForHash().entries(key);
-                case "list":
-                    return redisTemplate.opsForList().range(key, 0, -1);
-                case "set":
-                    return redisTemplate.opsForSet().members(key);
-                case "zset":
-                    return redisTemplate.opsForZSet().rangeWithScores(key, 0, -1);
-                default:
-                    return redisTemplate.opsForValue().get(key);
+
+    private Object preview(RedisKeyVO row, DataType type) {
+        String key = row.getKey();
+        var scan = ScanOptions.scanOptions().count(MAX_ITEMS).build();
+        return switch (type) {
+            case STRING -> {
+                Long bytes = redisTemplate.opsForValue().size(key);
+                row.setSize(String.valueOf(bytes));
+                row.setTruncated(bytes != null && bytes > MAX_BYTES);
+                String raw = redisTemplate.opsForValue().get(key, 0, MAX_BYTES - 1);
+                if (row.isTruncated() || raw == null) yield raw;
+                // 只解析普通 JSON，管理页面无需实例化业务类型。
+                try {
+                    yield PREVIEW_JSON.readValue(raw, Object.class);
+                } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+                    yield raw;
+                }
             }
-        } catch (Exception e) {
-            return "Error reading value: " + e.getMessage();
-        }
+            case HASH -> {
+                var entries = new LinkedHashMap<>();
+                try (var cursor = redisTemplate.opsForHash().scan(key, scan)) {
+                    while (entries.size() < MAX_ITEMS && cursor.hasNext()) {
+                        var entry = cursor.next();
+                        entries.put(entry.getKey(), entry.getValue());
+                    }
+                    row.setTruncated(cursor.hasNext());
+                }
+                yield entries;
+            }
+            case SET -> {
+                var entries = new LinkedHashSet<>();
+                try (var cursor = redisTemplate.opsForSet().scan(key, scan)) {
+                    while (entries.size() < MAX_ITEMS && cursor.hasNext()) entries.add(cursor.next());
+                    row.setTruncated(cursor.hasNext());
+                }
+                yield entries;
+            }
+            case LIST -> limited(row, redisTemplate.opsForList().range(key, 0, MAX_ITEMS));
+            case ZSET -> limited(row, redisTemplate.opsForZSet().rangeWithScores(key, 0, MAX_ITEMS));
+            default -> "暂不支持预览";
+        };
+    }
+
+    private static final ObjectMapper PREVIEW_JSON = new ObjectMapper();
+
+    private List<?> limited(RedisKeyVO row, java.util.Collection<?> values) {
+        if (values == null) return List.of();
+        row.setTruncated(values.size() > MAX_ITEMS);
+        return values.stream().limit(MAX_ITEMS).toList();
     }
 }

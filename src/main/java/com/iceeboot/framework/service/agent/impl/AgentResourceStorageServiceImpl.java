@@ -225,6 +225,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 row.setDescription(c.description());
                 row.setEnabled(c.enabled());
                 row.setTemplateId(c.sandbox().templateId());
+                row.setProvider(c.sandbox().provider());
                 row.setTimeoutSeconds(c.sandbox().timeoutSeconds());
                 row.setIdleSeconds(c.sandbox().idleSeconds());
                 row.setLazyStart(c.sandbox().lazyStart());
@@ -348,7 +349,7 @@ public class AgentResourceStorageServiceImpl implements IAgentResourceStorageSer
                 null,
                 null,
                 new SandboxConfig(r.getTemplateId(), r.getTimeoutSeconds(), r.getIdleSeconds(),
-                        r.isLazyStart(), r.getMaxLifetimeSeconds()));
+                        r.isLazyStart(), r.getMaxLifetimeSeconds(), r.getProvider()));
     }
 
     /** 从持久化类型还原本地文档检索或外部 HTTP 连接。 */

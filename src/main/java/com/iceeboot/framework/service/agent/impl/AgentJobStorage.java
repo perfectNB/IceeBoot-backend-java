@@ -22,6 +22,9 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AgentJobStorage {
+    @org.springframework.beans.factory.annotation.Value("${iceeboot.agent.transient-retention-days:1}")
+    private int retentionDays = 1;
+
     private final JdbcTemplate database;
     private final AgentJsonCodec codec;
     private final AgentSecrets secrets;
@@ -370,10 +373,14 @@ public class AgentJobStorage {
                 WHERE consumed=0 AND (expires_at<=? OR run_id IN (
                     SELECT run_id FROM t_agent_job WHERE status NOT IN ('WAITING_HUMAN','QUEUED','RUNNING') OR cancel_requested=1))
                 """, now, now);
-        database.update("DELETE FROM t_agent_interaction WHERE consumed=1 AND expires_at<?", now - 86400000L);
+        // 每轮只清理已消费交互与终态事件块，保留对话、执行和计费账本。
+        int days = Math.max(1, retentionDays);
+        database.update("DELETE FROM t_agent_interaction WHERE consumed=1 AND expires_at<? LIMIT 500",
+                now - java.time.Duration.ofDays(days).toMillis());
         database.update("""
                 DELETE FROM t_agent_job_chunk WHERE run_id IN
-                (SELECT run_id FROM t_agent_job WHERE status NOT IN ('WAITING_HUMAN','QUEUED','RUNNING') AND updated_at<TIMESTAMPADD(DAY,-1,CURRENT_TIMESTAMP))
-                """);
+                (SELECT run_id FROM t_agent_job WHERE status NOT IN ('WAITING_HUMAN','QUEUED','RUNNING') AND updated_at<TIMESTAMPADD(DAY,-?,CURRENT_TIMESTAMP))
+                LIMIT 1000
+                """, days);
     }
 }

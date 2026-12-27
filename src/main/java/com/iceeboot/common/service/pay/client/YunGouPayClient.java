@@ -67,7 +67,7 @@ public class YunGouPayClient {
             return result;
         } catch (Exception e) {
             cashierPayBreaker.onFailure();
-            log.error("YunGouOS cashierPay 调用失败，outTradeNo: {}", request.getOutTradeNo(), e);
+            log.warn("YunGouOS 收银台调用失败，订单号={}，异常类型={}", request.getOutTradeNo(), e.getClass().getSimpleName());
             throw e;
         }
     }
